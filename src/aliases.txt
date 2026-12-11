@@ -27,3 +27,24 @@ nvblox_params() {
   nvblox_env_check "$env" || return 1
   code "${NVBLOX_CONFIG}/param/${env}/params.yaml"
 }
+
+#=========================rosbag から地図を作る=============================
+# 実機の bag を再生してメッシュを作る（dev_log.md の 9）。ユーザーは別の ROS 2（domain 11）を動かしていることが多いので domain 10 で動かす。
+# 点群が UDP の受信バッファから溢れないよう、共有メモリも使う設定（fastdds_localhost_shm.xml）にする。
+# 使い方（端末ごとに）：
+#   1. nvblox_bag_env               … この端末を domain 10・SHM にする
+#   2. nvblox yc_bag_vox01          … nvblox_node と rviz2（params は config/param/<env>/params.yaml）
+#   3. nvblox_mesh_rec <名前>        … メッシュを /root/nvblox/maps/<名前>.ply に記録（Ctrl+C で書いて終わる。5 分ごとにも書く）
+#   4. ros2 bag play /root/data/<bag のフォルダ> --clock 100
+# nvblox_node の ~/save_ply は大きな地図で GPU のメモリが足りず落ちるので使わない。
+nvblox_bag_env() {
+  export ROS_DOMAIN_ID=${1:-10}
+  export FASTRTPS_DEFAULT_PROFILES_FILE=/root/fastdds_localhost_shm.xml
+  echo "ROS_DOMAIN_ID=${ROS_DOMAIN_ID}, FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE}"
+}
+
+# メッシュ（~/mesh）を CPU で受けて PLY に書く。nvblox_mesh_rec <名前>。途中で書くには別の端末で touch /tmp/mesh_save
+nvblox_mesh_rec() {
+  [ -n "$1" ] || { echo "Usage: nvblox_mesh_rec <name>"; return 1; }
+  python3 /root/nvblox/tools/mesh_recorder.py "/root/nvblox/maps/$1.ply"
+}

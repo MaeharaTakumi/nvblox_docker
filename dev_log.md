@@ -182,3 +182,35 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
 - 結果：`nvblox`（launch）で起動し直し、`print_timings_to_console` が True、`~/tsdf_layer`・`~/mesh` の購読者が 1 ずつ（RViz）、
   ログに処理時間の表が出ることを確かめた。WARN は項目 2 と同じ 2 種だけ。RViz の 2 つの表示は正常に読み込まれた（推定を止めていて TF が無いので、走行での表示は確かめていない。
   ボクセルの表示は項目 7、メッシュは項目 6 で確かめた）。
+
+## 2026-12-11
+
+### 9. 実機の rosbag（YC3_6_outside_20261112_tf）から減衰なしでメッシュを作る（ユーザー指示）
+
+- 目的：屋外の実機の bag から 3D モデル（メッシュ）を作る。ユーザーは別の ROS 2（domain 11）を動かしているので ROS_DOMAIN_ID=10、減衰なし。
+- bag：`/velodyne_points`（frame velodyne、16 × 912 点、約 20 Hz、29,020 個、点ごとの time −0.049〜0.001 s）、`/tf`（map -> velodyne だけ）、`/current_pose`。長さ 24 分 23 秒。
+- やったこと：
+  - `config/param/yc_bag/params.yaml` を足した（gazebo の写し。`pose_frame` などのフレームを velodyne、`lidar_width` 912、`decay_tsdf_rate_hz` 0 のまま）。
+  - 別のコンテナ `nvblox_bag`（同じイメージ、bag を /root/bag に読み取り専用、`maps/` を割り当て）で、domain 10・`fastdds_localhost.xml` のまま
+    `ros2 launch ... env:=yc_bag rviz:=false`、RViz2 は別に起動、`ros2 bag play /root/bag --clock 100`（1 倍速）。
+- 結果：
+  - 1 回目：再生は最後まで終わったが、`~/save_ply` を呼ぶと nvblox_node が GPU のメモリ不足（`cudaMallocAsync ... out of memory`）で落ち、地図を失った。
+    地図全体のメッシュを GPU で作り直すため。走行中の nvblox_node は約 9.5 GB 使っていた（GPU 16 GB）。
+  - 2 回目：`~/mesh`（更新されたブロックだけ）を CPU 側でブロックごとに持って PLY（binary）に書く購読者（`mesh_recorder.py`）で保存した。
+    **`maps/yc3_6_outside_20261112_nodecay.ply`：頂点 7,374,688・面 9,902,416（228 MiB）、x −55.0〜27.6 m・y −200.0〜57.9 m・z −3.5〜10.0 m**。
+  - 点群の積み上げは 1 回目 15,926 回、2 回目 10,926 回（29,020 個のうち。RViz2 も動かしていた 2 回目の方が少ない）。
+  - 壁のメッシュが水平な帯状に抜ける（ユーザーの指摘）：16 本のリング（仰角 −14.83°〜+14.81°）は nvblox の 16 行に 1 本ずつ入っていて、使われていない層は無い。
+    nvblox の LiDAR の補間（`lidar_impl.h`）は、上下のリングの深度の差が 2 ボクセル（0.1 m）を超えると線形補間をやめ、ビームから 0.5 ボクセル以内のボクセルしか積まない。
+    リングの間隔は 10 m で約 0.35 m あり、斜めに見た壁ではリングの当たった高さだけが残る。この 2 つのしきい値は ROS のパラメータに無い。
+    改善の候補：`voxel_size` 0.1、`lidar_projective_integrator_max_integration_distance_m` を 5〜7 m、点群の取りこぼしを減らす（未検証）。
+  - **voxel_size 0.1 で作り直し**（`config/param/yc_bag_vox01/params.yaml`、ほかは yc_bag と同じ。ユーザー指示）：
+    `maps/yc3_6_outside_20261112_nodecay_vox0.1.ply`：頂点 2,068,141・面 2,873,080（65 MiB）、範囲はほぼ同じ。nvblox_node の GPU メモリは約 3.0 GB。
+    点群の積み上げは 8,223 回（1 回の処理は平均 0.76 ms なので、処理の遅れではない理由で飛ばされている。原因は未調査）。
+  - **点群の取りこぼしの原因は DDS**：点群 1 個 321 KB に対し、ホストの `net.core.rmem_max` は 212,992 B。`fastdds_localhost.xml` は 127.0.0.1 の UDP だけ（SHM なし）なので、
+    BEST_EFFORT の購読（nvblox・RViz）では溢れた点群が捨てられる（ホストの UDP の receive buffer errors が 17 万件超）。
+    bag の 300 s から 30 s 再生して数えると、UDP だけでは 595 個中 180 個、SHM を足した `src/fastdds_localhost_shm.xml` では 595 個全部が届いた。
+  - **SHM で voxel_size 0.1 を作り直し**：点群の積み上げは 28,967 回（29,020 個のうち）、受信バッファのエラー 0。
+    `maps/yc3_6_outside_20261112_nodecay_vox0.1_shm.ply`：頂点 2,161,941・面 3,054,845（69 MiB）。
+  - **コンテナを 1 つにした**（ユーザー指示）：`nvblox_bag` を消し、`docker-compose.yml` の `nvblox` に `maps/`・`tools/`（`mesh_recorder.py`）・
+    `src/fastdds_localhost_shm.xml`・`src/aliases.txt`・実験データ（`/root/data`、読み取り専用）の割り当てを足して作り直した（イメージはそのまま）。
+    `aliases.txt` に `nvblox_bag_env`（domain 10・SHM）と `nvblox_mesh_rec <名前>` を足した。bag を 20 s 再生してメッシュが PLY に書けることを確かめた。

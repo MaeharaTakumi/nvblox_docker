@@ -23,6 +23,15 @@ services:
       - /tmp/.X11-unix:/tmp/.X11-unix
       # launch・パラメータ・RViz の設定はホストの config/ を使う（ホストで直せば、起動し直すだけで反映される）
       - ./config:/root/nvblox/config
+      # 作ったメッシュ（PLY）の置き場所と、bag から地図を作るときの道具（mesh_recorder.py）
+      - ./maps:/root/nvblox/maps
+      - ./tools:/root/nvblox/tools
+      # 共有メモリ（SHM）も使う Fast DDS の設定。bag の点群（約 320 KB）は UDP だけだと受信バッファ（net.core.rmem_max）から溢れて落ちる（dev_log.md の 9）
+      - ./src/fastdds_localhost_shm.xml:/root/fastdds_localhost_shm.xml:ro
+      # aliases.txt はイメージにも入れているが、作り直さずに直せるよう割り当てる
+      - ./src/aliases.txt:/root/.bash_aliases:ro
+      # 実験データ（rosbag）。読み取り専用
+      - /home/student/Documents/Research/実験データ:/root/data:ro
     deploy:
       resources:
         reservations:
