@@ -230,3 +230,11 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
 - static_occupancy で `decay_tsdf_rate_hz` が効くかは未確認。
 
 ![TSDF と log-odds の違い](dev_log_images/nvblox_tsdf_vs_logodds.png)
+
+### 12. TSDF と log-odds のボクセル地図の違いと、通常の占有格子地図との比較（ユーザーの質問、理論のみ）
+
+- 実験はせず、ソース（nvblox・nvblox_ros・OctoMap）と教科書の式（Probabilistic Robotics 9.2 節）で整理した。
+  nvblox の log-odds は通常の占有格子地図と同じ加算の更新（事前 p 0.5、上下限 0.01〜0.99）で、逆センサモデルも「手前は空き・d ± 0.1 m は占有・奥は変えない」の同じ形。
+  違いは、ボクセルを深度画像に投影して当てること（レイキャストではない）、返りの無い画素では更新しないこと、LiDAR の補間。
+
+![TSDF と log-odds の理論の比較](dev_log_images/nvblox_tsdf_logodds_theory.png)
