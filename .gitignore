@@ -1,7 +1,13 @@
 __pycache__/
-# 地図・点群・録画・動画（大きいので git に入れない）
+# データは git に入れない：地図・メッシュ・点群・rosbag・録画・動画
+maps/
 *.ply
+*.obj
+*.stl
+*.glb
+*.nvblx
 *.pcd
 *.db3
 *.mcap
+*.bag
 *.mp4
