@@ -221,3 +221,12 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
   要点：sdf = d − r（sdf < −τ は更新しない）、w = 1/r²（kInverseSquareWeight）、D ← clip((w·sdf + W·D)/(w + W), ±τ)、W ← min(W + w, 5)、τ = 4 ボクセル。
 
 ![nvblox の TSDF の更新](dev_log_images/nvblox_tsdf_update.png)
+
+### 11. TSDF と log-odds（占有）の更新の違いを図にする（ユーザーの質問）
+
+- 項目 10 と同じソースで、占有の更新（`projective_occupancy_integrator_impl.cuh`）を読んだ。L ← clip(L + Δ, logit(0.01), logit(0.99))、
+  Δ は r ≦ d − 0.1 m で logit(0.3)、d ± 0.1 m で logit(0.7)、その奥で 0。距離による重みは無い。メッシュは TSDF の層からしか作らない（`mapper.cpp:158`）。ESDF は占有からも作る。
+- 入っている nvblox_node を `mapping_type:=static_occupancy` で起動し、OccupancyVoxel の層ができ、確率の 3 つの値が読まれることを確かめた（bag は流していない）。
+- static_occupancy で `decay_tsdf_rate_hz` が効くかは未確認。
+
+![TSDF と log-odds の違い](dev_log_images/nvblox_tsdf_vs_logodds.png)
