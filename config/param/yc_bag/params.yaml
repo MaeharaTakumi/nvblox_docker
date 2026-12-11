@@ -1,6 +1,6 @@
 # 環境 yc_bag（実機の rosbag YC3_6_outside_20261112_tf を再生して地図を作る。ros2 launch /root/nvblox/config/nvblox.launch.py env:=yc_bag）
 # gazebo/params.yaml の写し。変えたのは「yc_bag:」と書いた項目だけ。
-# bag の中身：/velodyne_points（frame velodyne、16 × 912 点、約 20 Hz、点ごとの time は -0.049〜0.001 s）、/tf（map -> velodyne だけ）、/current_pose。
+# bag の中身：/velodyne_points（frame velodyne、16 × 912 点（1 周より少し多い約 362°）、約 20 Hz、点ごとの time は -0.049〜0.001 s）、/tf（map -> velodyne だけ）、/current_pose。
 # bag は ros2 bag play --clock で再生する（use_sim_time: true）。減衰（decay_tsdf_rate_hz）は 0 のまま（減衰なし）。
 # 調整はしていない。既定から変えたのは「（既定 …）」と書いた項目だけ。
 
@@ -29,7 +29,7 @@ nvblox_node:
     # ---------- LiDAR（点群を幅 × 高さの深度画像に投影して積み上げる） ----------
     # Gazebo の VLP-16（velodyne_description の VLP-16.urdf.xacro と wheelchair_2.xacro）：
     # 16 本（lasers）、上下 ±15°（0.5236 rad）、水平 360° を 440 点（samples="440"）、10 Hz、organize_cloud false
-    lidar_width: 912                    # yc_bag: 実機の VLP-16（20 Hz）は 1 本あたり 912 点（既定 1800 は 10 Hz 向け）
+    lidar_width: 900                    # yc_bag: VLP-16 は 20 Hz（1200 rpm）で方位 0.4°、1 周 900 点。bag の 1 スキャンは 912 点（約 362°）だが、1 画素を点の間隔 0.4° に合わせる（既定 1800 は 10 Hz 向け。dev_log.md の 13）
     lidar_height: 16                    # 本数（既定 16）
     lidar_vertical_fov_rad: 0.5235987901687622   # 上下の視野 30°（既定 0.5236）
     lidar_min_valid_range_m: 0.10000000149011612 # これより近い点は使わない [m]（既定 0.1）
