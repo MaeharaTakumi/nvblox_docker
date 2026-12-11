@@ -214,3 +214,10 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
   - **コンテナを 1 つにした**（ユーザー指示）：`nvblox_bag` を消し、`docker-compose.yml` の `nvblox` に `maps/`・`tools/`（`mesh_recorder.py`）・
     `src/fastdds_localhost_shm.xml`・`src/aliases.txt`・実験データ（`/root/data`、読み取り専用）の割り当てを足して作り直した（イメージはそのまま）。
     `aliases.txt` に `nvblox_bag_env`（domain 10・SHM）と `nvblox_mesh_rec <名前>` を足した。bag を 20 s 再生してメッシュが PLY に書けることを確かめた。
+
+### 10. nvblox のボクセル（TSDF）の更新方法を図にする（ユーザーの質問）
+
+- nvblox のソース（GitHub nvidia-isaac/nvblox の public、コミット 5bd2d73。入っている 4.6 と同じかは未確認）を読み、1 スキャンでの更新の手順・式・今回の設定値を図にした。
+  要点：sdf = d − r（sdf < −τ は更新しない）、w = 1/r²（kInverseSquareWeight）、D ← clip((w·sdf + W·D)/(w + W), ±τ)、W ← min(W + w, 5)、τ = 4 ボクセル。
+
+![nvblox の TSDF の更新](dev_log_images/nvblox_tsdf_update.png)
