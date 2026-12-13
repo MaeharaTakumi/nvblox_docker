@@ -299,3 +299,21 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
   - nvblox_node の GPU の使用率（SM）：平均 2.6 %、95 % 点 8 %、最大 10 %。RViz は平均 3.1 %、最大 10 %、VRAM 最大 304 MiB。
 - **倍速**：`ros2 bag play --rate 3` で 98 s で終わり、積み上げは 5,423 回で 1 倍速と同じ。nvblox_node の SM は平均 3.0 %、最大 18 %、VRAM は同じ 1,788 MiB。
   ESDF・メッシュ・配信の周期は bag の時刻（sim time）で数え、`tick` は実時間の 10 ms ごと。3 倍速ではメッシュの更新が 2,745 → 2,419 回に減った。
+
+### 16. メッシュを作らない設定と、計算時間・RViz への配信・メモリの仕組み（ユーザー指示と質問）
+
+- **メッシュを作らない**（ユーザー指示）：nvblox_node はメッシュ（`~/mesh`）の購読者がいるときだけメッシュを作る（isaac_ros_nvblox main の `layer_publishing.cpp`）。
+  `rviz/bldg10_bag.rviz` の NvbloxMesh の表示を切った。45 s 再生して `mesh/gpu/integrate` が 0 回、`ros/publish_layers` は 1 回 6.2 ms → 0.43 ms。
+  3 倍速で 1 周を作り直すと、nvblox_node の VRAM は 1,116 MiB（メッシュありは 1,788 MiB）。ただし `~/load_map` は読み込むと必ず地図全体のメッシュを作る（`Mapper::loadMap`）。
+- **計算時間の測り方**：nvblox の `timing::Timer`（`timing.cpp`）が処理の前後で CPU の時計（`std::chrono::system_clock`）を読み、名前ごとに回数・合計・平均・最大を貯める。
+  `print_timings_to_console: true` で `print_statistics_on_console_period_ms`（10 s）ごとに、起動からの累計をログに出す。タイマーは GPU を待たないので、
+  GPU の処理はコードが GPU の終わりを待つところまでしか入らない。同じ区間は NVTX の範囲にもなっているので、コンテナの `nsys`（Nsight Systems）で GPU 側も測れる（未実施）。
+- **RViz に送っているもの**：TSDF（`~/tsdf_layer`）とメッシュは、積み上げで変わったブロックだけを、まだ送っていない古いものから 1 回 30 Mbps ぶんまで送る
+  （`layer_streamer.h` の `LayerStreamerOldestBlocks`、`layer_streamer_bandwidth_limit_mbps`）。ロボットからの距離・高さでの除外は切っている（−1）ので地図全体が対象。
+  ESDF の断面（`~/static_esdf_pointcloud`）は毎回（5 Hz）地図全体の断面を送る。点群（`/velodyne_points`）は bag から RViz に直接届く。
+- **メモリ**：nvblox_node は地図を `MemoryType::kDevice`（VRAM）で作る（`nvblox_node.cpp`）。更新しないボクセルも VRAM にある。ブロックの置き場（`BlockMemoryPool`）は
+  足りなくなると 2 倍に広げ、使わなくなったブロックは捨てずに置き場に戻して使い回す（`block_memory_pool_impl.h`）。
+  `load_map` 後の nvblox_node の VRAM は 8,382 MiB で、13 分後も同じだった（そのときの CPU のメモリ（RSS）は 659 MiB）。
+- **3 倍速での取りこぼし**：届いた数と積んだ数の差は 1 倍速・3 倍速とも、bag の 20 s 以降は終わりまで 391 のまま（途中の 392 は待ち行列に 1 個あるとき）。最初の約 19 s 以外に積めなかった点群は無い。
+
+![メッシュなしの RViz](dev_log_images/bldg10_rviz_nomesh.png)

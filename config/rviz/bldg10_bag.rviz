@@ -1,4 +1,4 @@
-# 環境 bldg10_bag 用（nvblox.rviz の写し。変えたのは視点だけ：この bag には base_footprint が無いので、map に固定して通路 1 周（x 0〜91 m・y 15〜48 m、床 z ≈ 12.24 m）全体を斜め上から見る）
+# 環境 bldg10_bag 用（nvblox.rviz の写し。変えたのは視点とメッシュの表示（切る）：この bag には base_footprint が無いので、map に固定して通路 1 周（x 0〜91 m・y 15〜48 m、床 z ≈ 12.24 m）全体を斜め上から見る）
 Panels:
   - Class: rviz_common/Displays
     Help Height: 0
@@ -103,8 +103,9 @@ Visualization Manager:
         Value: /nvblox_node/tsdf_layer
       Value: true
     # nvblox のメッシュ（nvblox_rviz_plugin。nvblox_node の ~/mesh）
+    # bldg10_bag ではメッシュを作らない（ユーザー指示）。nvblox_node はメッシュの購読者がいるときだけメッシュを作る（layer_publishing.cpp）ので表示を切る
     - Class: nvblox_rviz_plugin/NvbloxMesh
-      Enabled: true
+      Enabled: false
       Name: NvbloxMesh
       Topic:
         Depth: 10
@@ -112,7 +113,7 @@ Visualization Manager:
         History Policy: Keep Last
         Reliability Policy: Reliable
         Value: /nvblox_node/mesh
-      Value: true
+      Value: false
     # nvblox の 2D の ESDF（nvblox_node の ~/static_esdf_pointcloud。点の色＝障害物までの距離 [m]）
     # ESDF の層は購読者がいなくても更新されるが、2D の断面（この点群）は購読者がいるときだけ作って配信する（nvblox_node.cpp の sliceAndPublishEsdf）
     - Alpha: 1
