@@ -313,3 +313,25 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
 - 似たもの：
   - `~/save_ply`：見るための PLY。`.ply` を付ければメッシュだけ、付けなければフォルダに TSDF・ESDF のボクセル（点）とメッシュを書く（`nvblox_node.cpp:1600-1620`）。**PLY は `load_map` で読めない**。
   - `after_shutdown_map_save_path`：終了時に **2D の ESDF の断面を占有格子の PNG と YAML**（nav2 の map_server の形）で書く（`nvblox_node.cpp:135-173`）。3D の地図は残らない。今は空で使っていない。
+
+#### 14.4 地面の推定（`experimental_use_ground_plane_estimation`）の手法（ユーザーの質問）
+
+- 設定：`multi_mapper` の `experimental_use_ground_plane_estimation: true` で有効になる（既定 false。名前のとおり実験的な機能）。
+  ROS のパラメータとして読むのは、この有効・無効と `ground_points_candidates_min/max_z_m`・`ransac_distance_threshold_m`・`num_ransac_iterations` の 5 つ（`nvblox_ros/src/lib/mapper_initialization.cpp:155-172`）。
+  使われるのは `esdf_mode: 2d` のときだけ（`nvblox/src/mapper/multi_mapper.cpp:159-173, 222-223`）。
+- 手法：**TSDF のゼロ交差（面）の点から、RANSAC（評価は MSAC）で平面を 1 枚当てはめる**（`nvblox/src/experimental/ground_plane/ground_plane_estimator.cpp:27-56`）。
+  1. **上から見た面の点を取り出す**：TSDF の全ブロックで、縦に隣り合う 2 つのボクセル（どちらも重み $\ge 0.1$）が「上が $d>0$、下が $d\le0$」のとき、その間に面があるとみなし、線形補間で高さを求める
+     （`tsdf_zero_crossings_extractor.cu:56-75`、重みの下限は `tsdf_zero_crossings_extractor.h:89`）。下のボクセルの位置を $z_b$、TSDF を $d_a$（上）・$d_b$（下）、ボクセルの大きさを $v$ とすると
+
+     $$z = z_b + \frac{-d_b\, v}{d_a - d_b}$$
+
+     「上が外・下が内」だけを取るので、上を向いた面（地面・机の上面など）の点だけが集まる。
+  2. **高さで候補を絞る**：点の $z$ が `ground_points_candidates_min_z_m`〜`max_z_m`（既定 −0.1〜0.15 m）のものだけを残す（`ground_plane_estimator.cpp:39-41, 109-125`）。点は地図の座標（layer＝`global_frame`）なので、**この範囲は map の $z$**。
+  3. **平面を当てはめる**（GPU、`ransac_plane_fitter.cu:38-143`）：`num_ransac_iterations`（既定 1000）回、ランダムに 3 点を選んで平面を作り、全候補点で次のコスト（MSAC、Torr 2000）を計算する。閾値 $t$ は `ransac_distance_threshold_m`（既定 0.2 m）、$e_i$ は点と平面の距離。
+
+     $$C = \sum_i \min(e_i^2,\ t^2)$$
+
+     コストが最小の平面をそのまま使う（`:130-143`）。最小二乗での当てはめ直しは無い。`ransac_type`（RANSAC と MSAC の切り替え）は CPU 版（`ransac_plane_fitter_cpu.cpp:62-65`）にだけあり、ここで使う GPU 版は MSAC だけ。
+  4. **ESDF の帯に使う**：帯の下端を「平面から `slice_height_above_plane_m` 上」、厚さを `slice_height_thickness_m` にする（14.1）。平面がほぼ垂直（法線の $z$ 成分 $<10^{-4}$）なら $z=0$ の平面に置き換える（`esdf_integrator.cu:227-235`）。
+- 性質（ソースからの推論）：ESDF を更新するたび（5 Hz）に TSDF の全ブロックから推定し直す。平面は地図全体で 1 枚なので、坂や段差のある屋外（YC の bag）には合わない。
+  候補の高さの範囲が map の $z$ なので、Gazebo（床 $z \approx 12.3$ m）では既定の範囲に点が無く、推定は失敗する（失敗すると平面なしの $z$ 一定の帯に戻る：`multi_mapper.cpp:160-168`）。
