@@ -370,3 +370,13 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
     障害物を見るなら最小（≦ 0 が面の内側。14 % のマス）の方が向くので、CSV に value_min も入れた。Log-odds の最大 > 0（占有寄り）は 15 % のマス。
 
 ![2D の格子地図](dev_log_images/bldg10_grid2d_max_z12.5-14.png)
+
+### 20. TSDF の最小・Log-odds の最大の 2D 格子地図を PNG にする（ユーザー指示）
+
+- `tools/grid2d_to_png.py <grid2d_*.csv>`（ホストで実行。コンテナに matplotlib が無い）：TSDF は `value_min`、占有は `value_max` を使い、各 run のフォルダに
+  `grid2d_tsdf_min_z12.5-14.png`・`grid2d_occupancy_max_z12.5-14.png`（1 画素 = 1 マス 0.05 m、2,022 × 658 画素、上が +y、未観測は灰色）、
+  同じ名前の `.yaml`（左下の角の座標 (−5.50, 15.05) m・解像度・色の範囲）、`_figure.png`（座標軸と色の目盛り付き）を書いた。
+- ホストの道具で書けるよう、`maps/runs` の持ち主をコンテナの root からホストのユーザー（1000）に変えた。
+
+![TSDF の最小](dev_log_images/bldg10_grid2d_tsdf_min_z12.5-14.png)
+![Log-odds の最大](dev_log_images/bldg10_grid2d_logodds_max_z12.5-14.png)
