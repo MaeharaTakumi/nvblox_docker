@@ -398,7 +398,7 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
 - 区間（isaac_ros_nvblox の `nvblox_node.cpp`、nvblox の `projective_integrator_impl.cuh`・`esdf.cu`。名前は計測した CSV と一致）：
   - `ros/lidar`（`processLidarPointcloud` の先頭 〜 関数の終わり）：tick がキューから点群を 1 つ取り出してからの、TF の取得・PointCloud2 → GPU の変換・積み上げ・デバッグ出力。
     受け取り（`pointcloudCallback`、キューに入れるだけ、中央値 0.004 ms）からキューで待つ時間は入らない。
-  - `tsdf/integrate`（`ProjectiveIntegrator::integrateFrame` の中）：点群から作った距離画像を使い、見えるブロックを探す → ブロック確保 → GPU へ転送 → カーネルで更新し、`cuda_stream_->synchronize()` で終わりを待つまで。
+  - `tsdf/integrate`（`ProjectiveIntegrator::integrateFrameTemplate`。占有も同じ関数）：点群から作った距離画像を使い、見えるブロックを探す → ブロック確保 → GPU へ転送 → カーネルで更新し、`cuda_stream_->synchronize()` で終わりを待つまで。
     点群の受け取り・変換・距離画像の作成（`pointcloud/depth_image_from_pointcloud`）は入らない。
   - `ros/esdf`（`processEsdf`）：`ros/esdf/integrate`（ESDF の計算）＋ `ros/esdf/slice_output`（断面の切り出しと、購読者がいれば PointCloud2 を作って配信）。
 - 0.05 m の 2 run で中央値を分けると、約 128 s の前後の差は配信側だった：`ros/static/esdf/output/pointcloud` 5.1 → 3.3 ms、ESDF の計算 `ros/esdf/integrate` は 1.6 ms のまま。下がる理由は未確認。
