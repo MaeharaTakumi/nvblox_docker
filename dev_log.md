@@ -260,7 +260,7 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
   ESDF の層は購読者がいなくても更新されるが、断面の点群は購読者がいるときだけ作られる（isaac_ros_nvblox main の `nvblox_node.cpp` の `sliceAndPublishEsdf`）。
   この bag には base_footprint が無いので、launch は `rviz/<env>.rviz` があればそれを使うようにし、`rviz/bldg10_bag.rviz`（map に固定して全体を見る視点）を足した。
 - 結果：
-  - 点群の積み上げは 10 s ごとに約 199 回（19.9 Hz）で bag の配信と同じ。最初の 10 s 以外は取りこぼしていない（SHM の設定が効いている）。
+  - 点群は 5,814 個全部が nvblox_node に届いた（通信の取りこぼしは無い）。積み上げは 5,423 回で、届かなかったのではなく最初の約 19 s の 391 個を積んでいない（項目 15）。
   - **`maps/bldg10_loop_20261201_nodecay_vox0.1.nvblx`（135 MiB）**：`~/save_map` で保存（0.9 s、nvblox_node は落ちない、GPU は全体で約 3.2 GB）。
     中身（SQLite）：TSDF 20,085 ブロック、ESDF 3,946 ブロック。色・占有などは空（使っていない）。メッシュは入らない（nvblox が層として保存しない）。
   - **`maps/bldg10_loop_20261201_nodecay_vox0.1.ply`**（`mesh_recorder.py`）：頂点 795,602・範囲 x −0.9〜91.0 m・y 15.2〜47.8 m・z 11.0〜16.8 m。
@@ -273,3 +273,29 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
 ![10 号館通路 1 周の 2D ESDF](dev_log_images/bldg10_esdf_slice.png)
 
 ![保存した地図を読み込んだ RViz](dev_log_images/bldg10_rviz_loaded.png)
+
+### 15. 保存の影響・計算時間・GPU・倍速再生を調べる（ユーザーの質問）
+
+- **保存は計算を止める**：`~/save_map`・`~/load_map` の処理は、点群の積み上げと同じ `tick()` の中で先に実行される（isaac_ros_nvblox main の `nvblox_node.cpp` の
+  `tick` → `processServiceRequestTaskQueue`）。保存中は積み上げが止まり、待てる点群は `maximum_input_queue_length` の 10 個（0.5 s）まで。
+  - 確かめた：全体の地図（135 MiB）を読み込み、bag を再生しながら 3 回保存した。サービスの呼び出しは 1 回 0.85〜0.87 s（ros2 コマンドの起動を含む）、
+    保存中の点群の取りこぼしは 0（届いた数と積んだ数の差は保存の前後で 391 のまま）。
+- **最初の約 19 s の点群 391 個を積んでいない原因は bag の TF**：bag の最初の約 19 s は map -> base_link の TF が時刻より約 1.9 s 遅れて記録されている
+  （19 s 以降は遅れ 0）。点群は TF が来るまで待ち行列で待つが、10 個（0.5 s）を超えると古い方から捨てられる（`nvblox_node_impl.hpp` の `pushOntoQueue`）。
+  `print_queue_drops_to_console` で捨てた数を確かめた。`maximum_input_queue_length` を 50 程度にすれば積めるはず（未確認）。
+- **計算時間**（1 倍速、RViz あり、`print_timings_to_console` の集計。全部 1 つのスレッド）：
+
+  | 処理 | 回数 | 1 回の平均 |
+  |---|---|---|
+  | `ros/tick`（10 ms ごと。下の全部を含む） | 30,219 | 0.87 ms（最大 31 ms） |
+  | 点群 1 個（`ros/lidar`。TSDF の積み上げは 0.32 ms） | 5,423 | 0.65 ms |
+  | ESDF（`ros/esdf`、5 Hz） | 1,424 | 2.3 ms |
+  | メッシュ（`mesh/gpu/integrate`、5 Hz） | 2,745 | 1.1 ms |
+  | 表示用の配信（`ros/publish_layers`、10 Hz。RViz があるので重い） | 2,766 | 6.2 ms |
+
+  bag 293 s の間に処理していたのは計 26.3 s（約 9 %）。点群が届いてから積み上げまでの遅れは平均 12〜14 ms。
+- **GPU**（ホストの `nvidia-smi pmon`・`--query-compute-apps` を 1 s ごと。プロセスごとなので RViz と分けられる）：
+  - nvblox_node の VRAM：地図作り中 980 → 1,788 MiB。保存した地図を `load_map` で読んだ nvblox_node は 8,382 MiB（1 回だけの値。地図全体のメッシュを作り直すため）。
+  - nvblox_node の GPU の使用率（SM）：平均 2.6 %、95 % 点 8 %、最大 10 %。RViz は平均 3.1 %、最大 10 %、VRAM 最大 304 MiB。
+- **倍速**：`ros2 bag play --rate 3` で 98 s で終わり、積み上げは 5,423 回で 1 倍速と同じ。nvblox_node の SM は平均 3.0 %、最大 18 %、VRAM は同じ 1,788 MiB。
+  ESDF・メッシュ・配信の周期は bag の時刻（sim time）で数え、`tick` は実時間の 10 ms ごと。3 倍速ではメッシュの更新が 2,745 → 2,419 回に減った。
