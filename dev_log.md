@@ -356,3 +356,17 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
   - 参考：0.1 m の記録（項目 17。RViz あり・ESDF の購読なしで条件が違う）では点群 1 個 0.72 ms、ESDF 2.4 ms。
 
 ![TSDF と Log-odds の ESDF](dev_log_images/bldg10_tsdf_vs_logodds_vox005.png)
+
+### 19. 高さ 12.5〜14 m のボクセルの列の最大値で 2D の格子地図を作る（ユーザー指示）
+
+- `tools/layer_to_2d_grid.py <run> 12.5 14.0`（コンテナで実行。run のフォルダは root の持ち物のため）：保存した `map.nvblx` の TSDF か占有の層を直接読み、
+  ボクセルの中心の z が 12.5〜14.0 m で観測済みのものを (x, y) の列ごとにまとめ、`grid2d_<層>_z12.5-14.csv`（列 x, y, value_max, value_min, n_observed）に書く。
+  - .nvblx の中身：ブロック（8 × 8 × 8 ボクセル、0.05 m なら一辺 0.4 m）ごとに voxels[x][y][z] をそのまま書いたもの（nvblox の `block_serialization_impl.h`・`blox.h`）。
+    TSDF は 1 ボクセル (distance, weight) の float 2 つで 4,096 B、占有は log_odds の float 1 つで 2,048 B（`voxels.h`。ファイルのブロックの大きさと一致）。
+  - 観測済み：TSDF は weight > 0、占有は log-odds ≠ 0（確率 0.5 でない）。観測済みが無い列は出さない。
+- 結果：TSDF（run 2026_1214_0541）874,865 マス、Log-odds（2026_1214_0546）869,362 マス。1 列の観測済みボクセルの数は中央値 21（1.5 m ÷ 0.05 m = 30 のうち）。
+  値の範囲は TSDF ±0.20 m（打ち切り 4 ボクセル）、log-odds ±4.595（logit(0.01)〜logit(0.99)）で、どちらも nvblox の上下限と一致。
+  - TSDF の最大は 95 % のマスで +0.20 m（列のどこかに何もない所があれば最大は打ち切りの値になる）ので、障害物は見えにくい。
+    障害物を見るなら最小（≦ 0 が面の内側。14 % のマス）の方が向くので、CSV に value_min も入れた。Log-odds の最大 > 0（占有寄り）は 15 % のマス。
+
+![2D の格子地図](dev_log_images/bldg10_grid2d_max_z12.5-14.png)
