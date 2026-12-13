@@ -244,3 +244,32 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
 - bag の点群 290 スキャンを深度画像（16 × 912）に入れて数えた：1 リング 912 点、方位の間隔 0.40°（中央値）、1 スキャンで約 362°。
   1 画素の幅 0.395° の方が狭く、1 スキャンあたり 2 点以上入る画素が平均 139（約 1 % の点を捨てる）、点の入らない画素が平均 1,690（多くは返りの無い点）。
 - VLP-16 は 20 Hz（1200 rpm）で方位 0.4°、1 周 900 点なので、`yc_bag`・`yc_bag_vox01` の `lidar_width` を 900 にした。地図は作り直していない（効果は未確認）。
+
+## 2026-12-14
+
+### 14. 10 号館の通路 1 周の rosbag から TSDF と ESDF を作り、RViz で表示して保存する（ユーザー指示）
+
+- bag：`実験データ/10号館通路1周/rosbag2_2026_12_01-14_50_53`（4 分 53 秒）。`/velodyne_points`（frame velodyne、16 × 912 点、321 KB、5,814 個、19.9 Hz）、
+  `/tf`（map -> base_link）、`/tf_static`（base_link -> velodyne は z +1.2 m）。前の bag（項目 9）と違い base_link がある。
+- やり方は項目 9 と同じ：`nvblox` コンテナ、domain 10・`fastdds_localhost_shm.xml`（`nvblox_bag_env`）、減衰なし、voxel_size 0.1。
+- 設定 `config/param/bldg10_bag/params.yaml`（yc_bag_vox01 の写し）：フレームを base_link に、2D の ESDF の高さの帯を床に合わせた。
+  - 2D の ESDF は map の z が `esdf_slice_min_height`〜`esdf_slice_max_height` の障害物だけを使う（高さは map の z そのもの。nvblox の `esdf_integrator_params.h`・`esdf_integrator_slicing_impl.cuh`、public 5bd2d73）。
+  - この bag の床は map の z ≈ 12.24 m（メッシュの頂点の高さの山。最初の 60 s でも 1 周でも同じ）。既定の 0〜1 m では何も入らない。
+    床 + 0.2〜1.0 m（12.44〜13.24 m）にし、断面を出す高さも 12.44 m にした。
+- RViz：`nvblox.rviz` に ESDF の断面（`~/static_esdf_pointcloud`、色＝距離）と占有格子（`~/static_occupancy_grid`、既定は非表示）を足した。
+  ESDF の層は購読者がいなくても更新されるが、断面の点群は購読者がいるときだけ作られる（isaac_ros_nvblox main の `nvblox_node.cpp` の `sliceAndPublishEsdf`）。
+  この bag には base_footprint が無いので、launch は `rviz/<env>.rviz` があればそれを使うようにし、`rviz/bldg10_bag.rviz`（map に固定して全体を見る視点）を足した。
+- 結果：
+  - 点群の積み上げは 10 s ごとに約 199 回（19.9 Hz）で bag の配信と同じ。最初の 10 s 以外は取りこぼしていない（SHM の設定が効いている）。
+  - **`maps/bldg10_loop_20261201_nodecay_vox0.1.nvblx`（135 MiB）**：`~/save_map` で保存（0.9 s、nvblox_node は落ちない、GPU は全体で約 3.2 GB）。
+    中身（SQLite）：TSDF 20,085 ブロック、ESDF 3,946 ブロック。色・占有などは空（使っていない）。メッシュは入らない（nvblox が層として保存しない）。
+  - **`maps/bldg10_loop_20261201_nodecay_vox0.1.ply`**（`mesh_recorder.py`）：頂点 795,602・範囲 x −0.9〜91.0 m・y 15.2〜47.8 m・z 11.0〜16.8 m。
+  - 保存した .nvblx を新しく起動した nvblox_node に `~/load_map` で読み込み、bag の `/tf`・`/tf_static` だけを流して（地図は変わらない）
+    RViz に TSDF・メッシュ・ESDF が出ることを確かめた。
+- `~/save_map` は層をそのまま書くだけで、`~/save_ply` のようにメッシュを作り直さない（nvblox の `Mapper::saveLayerCake`）。
+  `~/load_map` は読み込んだ後に地図全体のメッシュを作り直す（`Mapper::loadMap`）ので、大きな地図ではここで GPU のメモリが足りなくなるかもしれない（未確認）。
+- `aliases.txt` に `nvblox_save_map <名前>`・`nvblox_load_map <名前>` を足した。
+
+![10 号館通路 1 周の 2D ESDF](dev_log_images/bldg10_esdf_slice.png)
+
+![保存した地図を読み込んだ RViz](dev_log_images/bldg10_rviz_loaded.png)

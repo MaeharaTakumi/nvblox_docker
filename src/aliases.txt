@@ -36,6 +36,8 @@ nvblox_params() {
 #   2. nvblox yc_bag_vox01          … nvblox_node と rviz2（params は config/param/<env>/params.yaml）
 #   3. nvblox_mesh_rec <名前>        … メッシュを /root/nvblox/maps/<名前>.ply に記録（Ctrl+C で書いて終わる。5 分ごとにも書く）
 #   4. ros2 bag play /root/data/<bag のフォルダ> --clock 100
+#   5. nvblox_save_map <名前>       … TSDF・ESDF などの層を /root/nvblox/maps/<名前>.nvblx に保存（メッシュは入らない）
+# 保存した地図を見るには：nvblox <env> → nvblox_load_map <名前> → ros2 bag play <bag> --clock 100 --topics /tf /tf_static（時刻と TF だけ流す）
 # nvblox_node の ~/save_ply は大きな地図で GPU のメモリが足りず落ちるので使わない。
 nvblox_bag_env() {
   export ROS_DOMAIN_ID=${1:-10}
@@ -47,4 +49,17 @@ nvblox_bag_env() {
 nvblox_mesh_rec() {
   [ -n "$1" ] || { echo "Usage: nvblox_mesh_rec <name>"; return 1; }
   python3 /root/nvblox/tools/mesh_recorder.py "/root/nvblox/maps/$1.ply"
+}
+
+# nvblox_node の地図（TSDF・ESDF・占有・色などの層）を .nvblx に保存する。nvblox_save_map <名前>（/root/nvblox/maps/<名前>.nvblx）
+# 層をそのまま書くだけで、~/save_ply のようにメッシュを作り直さない（nvblox の Mapper::saveLayerCake）
+nvblox_save_map() {
+  [ -n "$1" ] || { echo "Usage: nvblox_save_map <name>"; return 1; }
+  ros2 service call /nvblox_node/save_map nvblox_msgs/srv/FilePath "{file_path: /root/nvblox/maps/$1.nvblx}"
+}
+
+# .nvblx を nvblox_node に読み込む。nvblox_load_map <名前>。読み込むと地図全体のメッシュを作り直す（Mapper::loadMap）ので、大きな地図では GPU のメモリに注意
+nvblox_load_map() {
+  [ -n "$1" ] || { echo "Usage: nvblox_load_map <name>"; return 1; }
+  ros2 service call /nvblox_node/load_map nvblox_msgs/srv/FilePath "{file_path: /root/nvblox/maps/$1.nvblx}"
 }
