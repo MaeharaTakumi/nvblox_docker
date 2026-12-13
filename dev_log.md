@@ -353,6 +353,6 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
   - 計算時間はほぼ同じ。どちらも最長の `ros/tick`（1.5〜1.6 s）は bag の後の `save_map`・`save_timings`（項目 15 のとおり tick の中で実行）。
   - ESDF の断面：両方にある 664,213 点で、距離の差（Log-odds − TSDF）は中央値 −0.05 m（1 ボクセル）、|差| ≦ 0.10 m が 75 %。
     障害物の点は、両方 72,649、TSDF だけ 14,719、Log-odds だけ 30,336。Log-odds には通路の中（x 46〜56 m・y ≈ 35 m）に TSDF に無い障害物がある。原因は未確認。
-  - 0.1 m（項目 14）と比べて、点群 1 個は 0.72 → 1.14 ms、ESDF は 2.4 → 4.9 ms（どちらも nsys の下）。
+  - 参考：0.1 m の記録（項目 17。RViz あり・ESDF の購読なしで条件が違う）では点群 1 個 0.72 ms、ESDF 2.4 ms。
 
 ![TSDF と Log-odds の ESDF](dev_log_images/bldg10_tsdf_vs_logodds_vox005.png)
