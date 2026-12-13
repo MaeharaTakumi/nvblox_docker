@@ -421,3 +421,14 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
 ### 24. 計算時間の図を点群 1 個・ESDF の更新で別の PNG にする（ユーザー指示）
 
 - `plot_timings.py` が `png/timings.png`（3 段）に加えて `png/timings_lidar.png`・`png/timings_esdf.png` も書くようにし、0519・0541・0546 で作り直した。
+
+### 25. ESDF の更新に時間がかかる理由（ユーザー質問）
+
+- 0541（TSDF 0.05 m、RViz なし。購読は esdf_slice_recorder だけ）の `ros/esdf` の内訳（中央値）：ESDF の計算 `ros/esdf/integrate` 1.4〜1.6 ms、断面の点群の作成と配信 `ros/static/esdf/output/pointcloud` 2.7〜5.1 ms。
+- 点群の配信が重いのは、毎回（5 Hz）**地図全体の断面**を PointCloud2 にするため（`esdf_slice_conversions.cu:111-166`：断面の画像の値のある画素をすべて点にし、GPU から CPU にコピー。`nvblox_node.cpp:836-846` で publish）。
+  点の数は探索した広さとともに増え、20〜40 s の 9.6 万点から終わりの 67.8 万点（約 10.9 MB/回）になる（nsys の D2H コピーの量 ÷ 16 B）。それで時間が伸びる。
+- nsys の CPU のサンプル（点群の配信の中、60〜128 s）：38 % が `copyDevicePointcloudToMsg` の `msg.data.resize`（`std::vector::_M_default_append`）の中のカーネル（ページフォールト）、残りがシリアライズ・publish・D2H コピー。130 s 以降はそのカーネルの分が 2 % に減る。
+- 約 129.6 s で下がる理由：nvblox_node は TBB の malloc（`libtbbmalloc_proxy.so.2`、ldd で確認）を使う。TBB は 8 MiB 未満の大きな確保を 8 KB 刻み、8 MiB 以上を 1 MiB 刻みの箱でキャッシュする（oneTBB v2021.11 `large_objects.h:47-99,281-305`）。
+  メッセージは毎回 2 万〜3 万 B 大きくなるので、8 MiB 未満では毎回別の箱になり、新しいメモリを確保してページフォールトが起きる。8 MiB を超えると同じ箱のメモリを使い回せる。下がったのはメッセージが 853 万 B（53.2 万点）になった時。
+  - 確かめ：`tools/alloc_growth_test.cpp`（25 KB ずつ大きくなる vector を作って捨てる）。TBB では 8.45 MB を超えたところで 1 回 3.2 → 0.53 ms、ページフォールト 2,060 → 6 回に下がった。glibc の malloc では下がらない。
+  - glibc の `MALLOC_MMAP_THRESHOLD_` を付けて走らせた run（2026_1214_0824）は 0541 と同じ形だった（TBB の malloc なので効かない）。
