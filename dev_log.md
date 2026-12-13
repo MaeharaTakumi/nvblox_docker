@@ -283,11 +283,11 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
   - `~/tsdf_layer`（`nvblox_msgs/VoxelBlockLayer`、RViz のプラグイン用）と `~/tsdf_layer_marker`（`Marker`）。
     **出すボクセルは $d \le 0$ かつ 重み $>$ `layer_visualization_min_tsdf_weight`（0.1）のもの**（`:177-180`）、つまり**面のすぐ裏側（物体の内側）のボクセル**。面の手前の自由空間は出ない。
     色は重み $w$ で $\mathrm{clamp}(w/5, 0, 1)$ を色に変えたもの（`:108-114`）。
-  - `~/color_layer`・`~/color_layer_marker`：形は TSDF と同じ選び方で、色だけ色の層から取る（`:768-781` 付近）。今は `use_color: false` なので色は積み上げられていない（何色で出るかは確かめていない）。
+  - `~/color_layer`・`~/color_layer_marker`：形は TSDF と同じ選び方で、色だけ色の層から取る（`:741-767`）。今は `use_color: false` なので色は積み上げられていない（何色で出るかは確かめていない）。
   - `~/mesh`（`nvblox_msgs/Mesh`）。
   - **占有（occupancy）の層は static_tsdf では出ない**。`~/dynamic_occupancy_layer`・`~/freespace_layer` は dynamic / people のモードだけ（`:615-635`）。
     （前に「TSDF・占有・色の層の可視化」と説明したのは、占有の部分が今の設定には当てはまらない。）
-- 送り方：購読者がいる層だけを直列化し（`:638-672`）、**変わったブロックだけ**を帯域の上限（`layer_streamer_bandwidth_limit_mbps`、30 Mbps）の中で送る。消えたブロックは削除のメッセージで送る（`:420-424`）。
+- 送り方：購読者がいる層だけを直列化し（`:638-672`）、**変わったブロックだけ**を帯域の上限（`layer_streamer_bandwidth_limit_mbps`、30 Mbps）の中で送る。消えたブロックは削除のメッセージで送る（`:425-428`）。
   だから途中から購読すると前の分は届かない（項目 7 と同じ）。
 - ESDF の出力（2D モード。`nvblox_ros/src/lib/nvblox_node.cpp:781-878`）。ESDF の計算自体は購読者が無くても `update_esdf_rate_hz` で回るが、下の 3 つは購読者がいるときだけ作る（`:818-821`）：
   - `~/static_esdf_pointcloud`（`PointCloud2`）：断面の 1 マス = 1 点、$z$ は `esdf_slice_height`（1.0 m）、**intensity が距離 [m]**（内部は負）。未知のマスは点を出さない
