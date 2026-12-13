@@ -380,3 +380,14 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
 
 ![TSDF の最小](dev_log_images/bldg10_grid2d_tsdf_min_z12.5-14.png)
 ![Log-odds の最大](dev_log_images/bldg10_grid2d_logodds_max_z12.5-14.png)
+
+### 21. 図を run の png/ にまとめ、色の目盛りを図の高さに合わせ、計算時間の推移を図にする（ユーザー指示）
+
+- `grid2d_to_png.py` は run のフォルダの `png/` に書くようにし、色の目盛り（カラーバー）を地図の高さに合わせた（`make_axes_locatable`）。前に run の直下に書いた PNG・yaml は消した。
+- `tools/plot_timings.py <run>`（ホストで実行）：`cpu_timings.csv`・`gpu_timings.csv` から `png/timings.png` を作る。
+  上から点群 1 個（`ros/lidar`）、層への積み上げ（`tsdf/integrate` か `occupancy/integrate`）、ESDF の更新（`ros/esdf`）。点が 1 回、線が 5 s ごとの中央値。
+  縦軸の上限は CPU 側の 99.5 % 点の 1.5 倍で、超えた点の数を凡例に書く。3 つの run（0519・0541・0546）で作った。
+- 図から読めること：最初の約 20 s は点群を積んでいない（項目 15 の TSDF の遅れ）。ESDF の更新は bag の約 128 s まで 2 → 8 ms と伸び、そこで約 5 ms に下がる（TSDF・Log-odds とも同じ。原因は未確認）。
+
+![TSDF 0.05 m の計算時間の推移](dev_log_images/bldg10_timings_tsdf_vox005.png)
+![Log-odds 0.05 m の計算時間の推移](dev_log_images/bldg10_timings_logodds_vox005.png)

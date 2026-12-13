@@ -2,7 +2,7 @@
 """layer_to_2d_grid.py の CSV（2D 格子地図）を PNG にする。TSDF は列の最小（value_min）、占有（log-odds）は列の最大（value_max）を使う。
 
 使い方：python3 grid2d_to_png.py <grid2d_*.csv>（ホストで動かす。コンテナには matplotlib が無い）
-出力（CSV と同じフォルダ、<名前> は grid2d_tsdf_min_z12.5-14 など）：
+出力（CSV と同じフォルダの png/、<名前> は grid2d_tsdf_min_z12.5-14 など）：
   <名前>.png        … 格子地図そのもの。1 画素 = 1 マス、上が +y、右が +x。観測済みのボクセルが無いマスは灰色（UNKNOWN_RGB）
   <名前>.yaml       … PNG の左下のマスの角の座標・解像度・色の範囲（画素から map の座標に戻すため）
   <名前>_figure.png … 座標軸と色の目盛りを付けた図
@@ -15,9 +15,11 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt          # noqa: E402
 import numpy as np                       # noqa: E402
+from mpl_toolkits.axes_grid1 import make_axes_locatable  # noqa: E402
 
 plt.rcParams['font.family'] = ['Noto Sans CJK JP', 'DejaVu Sans']
 
+PNG_DIR = 'png'                          # run のフォルダの中の PNG の置き場
 UNKNOWN_RGB = (128, 128, 128)            # 観測済みのボクセルが無いマスの色
 STYLES = {                               # 層 → (使う列, 色, 範囲, 説明)
     'tsdf': ('value_min', 'viridis', (-0.2, 0.2), 'TSDF：列の最小の距離 [m]（≦ 0 が面の内側）'),
@@ -53,17 +55,20 @@ def main():
     resolution = float(np.min(np.diff(np.unique(np.round(x, 3)))))
     img, x0, y0 = to_raster(x, y, v, resolution, cmap, vrange)
 
-    stem = os.path.join(os.path.dirname(path), name.replace(f'grid2d_{layer}', f'grid2d_{layer}_{column[6:]}')[:-4])
+    out_dir = os.path.join(os.path.dirname(path), PNG_DIR)
+    os.makedirs(out_dir, exist_ok=True)
+    stem = os.path.join(out_dir, name.replace(f'grid2d_{layer}', f'grid2d_{layer}_{column[6:]}')[:-4])
     plt.imsave(stem + '.png', img)
     with open(stem + '.yaml', 'w') as f:
         f.write(f'source_csv: {name}\nvalue: {column}\nresolution_m: {resolution:g}\n'
                 f'origin_lower_left_m: [{x0:.3f}, {y0:.3f}]\nwidth_px: {img.shape[1]}\nheight_px: {img.shape[0]}\n'
                 f'colormap: {cmap}\nvalue_range: [{vrange[0]}, {vrange[1]}]\nunknown_rgb: {list(UNKNOWN_RGB)}\n')
 
-    fig, ax = plt.subplots(figsize=(12, 5.2), dpi=150)
+    fig, ax = plt.subplots(figsize=(12, 12 * img.shape[0] / img.shape[1] + 1.0), dpi=150)
     ax.imshow(img, extent=(x0, x0 + img.shape[1] * resolution, y0, y0 + img.shape[0] * resolution))
     sm = plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(*vrange))
-    fig.colorbar(sm, ax=ax, pad=0.01)
+    cax = make_axes_locatable(ax).append_axes('right', size='2%', pad=0.1)   # 色の目盛りを図の高さに合わせる
+    fig.colorbar(sm, cax=cax)
     ax.set_title(f'{title}　{name[7:-4]}、{resolution:g} m、灰色は未観測')
     ax.set_xlabel('map x [m]')
     ax.set_ylabel('map y [m]')
