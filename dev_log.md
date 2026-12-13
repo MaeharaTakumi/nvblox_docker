@@ -417,3 +417,7 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
   - `publish_debug_vis_rate_hz` 2 Hz：`esdf_slice_bounds`・`workspace_bounds`・`groundplane_estimator_ground_pointcloud`・`groundplane_estimator_estimated_plane`。
   - サービスを呼んだときだけ：`shapes_to_clear`（形の消去）、`esdf_service_pointcloud`（ESDF の問い合わせ）。
   - `update_mesh_rate_hz` は `nvblox_node.cpp` では使われていない（メッシュは層の配信のときに作る）。
+
+### 24. 計算時間の図を点群 1 個・ESDF の更新で別の PNG にする（ユーザー指示）
+
+- `plot_timings.py` が `png/timings.png`（3 段）に加えて `png/timings_lidar.png`・`png/timings_esdf.png` も書くようにし、0519・0541・0546 で作り直した。

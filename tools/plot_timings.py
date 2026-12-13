@@ -2,7 +2,7 @@
 """nvblox_record の計算時間の CSV（cpu_timings.csv・gpu_timings.csv）から、処理時間の推移の図を作る。
 
 使い方：python3 plot_timings.py <run のフォルダ>（ホストで動かす。コンテナには matplotlib が無い）
-出力：<フォルダ>/png/timings.png
+出力：<フォルダ>/png/timings.png（3 つを縦に並べた図）、timings_lidar.png（点群 1 個だけ）、timings_esdf.png（ESDF の更新だけ）
 図：上から「点群 1 個（ros/lidar）」「層への積み上げ（tsdf/integrate か occupancy/integrate）」「ESDF の更新（ros/esdf）」。
   横軸は bag の再生を始めてからの秒、点が処理 1 回、線が BIN_S 秒ごとの中央値。CPU 側（nvblox のタイマー）と GPU 側（範囲の中で GPU が動いていた時間）を色で分ける。
   縦軸の上限は CPU 側の 99.5 % 点の YLIM_SCALE 倍で、それを超えた点の数を凡例に書く。
@@ -48,6 +48,29 @@ def binned_median(t, d):
     return np.array(centers), np.array(medians)
 
 
+XLABEL = 'bag の再生を始めてからの時間 [s]'
+
+
+def draw_panel(ax, data, name, title):
+    """1 つの処理の推移を描く。入力：軸・CSV ごとの (データ, 名前, 色)・処理の名前・題。"""
+    t_cpu, d_cpu = data[0][0][name]
+    ymax = np.percentile(d_cpu, 99.5) * YLIM_SCALE
+    for series, label, color in data:
+        if name not in series:
+            continue
+        t, d = series[name]
+        over = int((d > ymax).sum())
+        ax.scatter(t, np.minimum(d, ymax), s=2, color=color, alpha=0.25, linewidths=0)
+        bt, bm = binned_median(t, d)
+        ax.plot(bt, bm, color=color, lw=1.5,
+                label=f'{label}：中央値 {np.median(d):.3f} ms・{len(d):,} 回（上限外 {over} 点）')
+    ax.set_ylim(0, ymax)
+    ax.set_ylabel('時間 [ms]')
+    ax.set_title(title)
+    ax.legend(loc='upper right', fontsize=8)
+    ax.grid(alpha=0.3)
+
+
 def main():
     """引数の run のフォルダの計算時間の推移の図を書く。"""
     folder = sys.argv[1]
@@ -58,33 +81,32 @@ def main():
     names = {p[0] for p in panels}
     data = [(load(os.path.join(folder, f), names), label, color) for f, label, color in SOURCES]
 
-    fig, axs = plt.subplots(len(panels), 1, figsize=(12, 3.2 * len(panels)), dpi=150, sharex=True)
-    for ax, (name, title) in zip(axs, panels):
-        t_cpu, d_cpu = data[0][0][name]
-        ymax = np.percentile(d_cpu, 99.5) * YLIM_SCALE
-        for series, label, color in data:
-            if name not in series:
-                continue
-            t, d = series[name]
-            over = int((d > ymax).sum())
-            ax.scatter(t, np.minimum(d, ymax), s=2, color=color, alpha=0.25, linewidths=0)
-            bt, bm = binned_median(t, d)
-            ax.plot(bt, bm, color=color, lw=1.5,
-                    label=f'{label}：中央値 {np.median(d):.3f} ms・{len(d):,} 回（上限外 {over} 点）')
-        ax.set_ylim(0, ymax)
-        ax.set_ylabel('時間 [ms]')
-        ax.set_title(title)
-        ax.legend(loc='upper right', fontsize=8)
-        ax.grid(alpha=0.3)
-    axs[-1].set_xlabel('bag の再生を始めてからの時間 [s]')
-    fig.suptitle(f'{os.path.basename(os.path.normpath(folder))}：nvblox の処理時間の推移（点＝1 回、線＝{BIN_S:g} s ごとの中央値）')
-    fig.tight_layout()
+    run = os.path.basename(os.path.normpath(folder))
     out_dir = os.path.join(folder, PNG_DIR)
     os.makedirs(out_dir, exist_ok=True)
-    out = os.path.join(out_dir, 'timings.png')
-    fig.savefig(out)
-    print(out)
+    note = f'点＝1 回、線＝{BIN_S:g} s ごとの中央値'
 
+    # 3 つを縦に並べた図
+    fig, axs = plt.subplots(len(panels), 1, figsize=(12, 3.2 * len(panels)), dpi=150, sharex=True)
+    for ax, (name, title) in zip(axs, panels):
+        draw_panel(ax, data, name, title)
+    axs[-1].set_xlabel(XLABEL)
+    fig.suptitle(f'{run}：nvblox の処理時間の推移（{note}）')
+    fig.tight_layout()
+    outs = [os.path.join(out_dir, 'timings.png')]
+    fig.savefig(outs[-1])
+    plt.close(fig)
+
+    # 点群 1 個・ESDF の更新をそれぞれ 1 枚に
+    for name, title, file in [(panels[0][0], panels[0][1], 'timings_lidar.png'), (panels[2][0], panels[2][1], 'timings_esdf.png')]:
+        fig, ax = plt.subplots(figsize=(12, 4.0), dpi=150)
+        draw_panel(ax, data, name, f'{run}：{title}の処理時間の推移（{note}）')
+        ax.set_xlabel(XLABEL)
+        fig.tight_layout()
+        outs.append(os.path.join(out_dir, file))
+        fig.savefig(outs[-1])
+        plt.close(fig)
+    print('\n'.join(outs))
 
 if __name__ == '__main__':
     main()
