@@ -402,3 +402,18 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
     点群の受け取り・変換・距離画像の作成（`pointcloud/depth_image_from_pointcloud`）は入らない。
   - `ros/esdf`（`processEsdf`）：`ros/esdf/integrate`（ESDF の計算）＋ `ros/esdf/slice_output`（断面の切り出しと、購読者がいれば PointCloud2 を作って配信）。
 - 0.05 m の 2 run で中央値を分けると、約 128 s の前後の差は配信側だった：`ros/static/esdf/output/pointcloud` 5.1 → 3.3 ms、ESDF の計算 `ros/esdf/integrate` は 1.6 ms のまま。下がる理由は未確認。
+
+### 23. ESDF の断面を PNG にする、配信できるトピックと周期（ユーザー指示・質問）
+
+- `tools/esdf_slice_to_png.py <run>`（ホストで実行）：`esdf_slice.csv`（最後に配信された断面、z = 12.44 m）から `png/esdf_<tsdf|occupancy>.png`・`.yaml`・`_figure.png` を作る。
+  色は -0.5〜2 m の viridis（2 m は `esdf_integrator_max_distance_m`）。0541（TSDF）・0546（Log-odds）で作った。
+  TSDF からの ESDF は 12 % のマスが負（障害物の内側）、Log-odds からの ESDF は負が無い（最小 0）。
+- 配信できるトピック（`ros2 topic list` で 2 つの設定とも確認。違いは `tsdf_layer`・`tsdf_layer_marker` が static_occupancy に無いことだけ）と周期。
+  どれも**購読者がいるときだけ**作って配信する（`get_subscription_count() > 0`）。tick は `tick_period_ms` = 10 ms で回り、各処理は下の周期が来た tick で走る。
+  - 点群 1 個ごと（`integrate_lidar_rate_hz` 40 Hz が上限、bag は約 20 Hz）：`lidar_image`、`back_projected_depth/<frame>`（最初の点群で作られる。`back_projection_subsampling` = 1）。
+  - `update_esdf_rate_hz` 5 Hz：`static_esdf_pointcloud`・`static_map_slice`・`static_occupancy_grid`、`pessimistic_static_esdf_pointcloud`・`pessimistic_static_map_slice`（`output_pessimistic_distance_map: true`）。
+    `dynamic_occupancy_grid`・`combined_occupancy_grid` は宣言だけで、静的な地図では配信しない（動的・人の地図のときだけ）。
+  - `publish_layer_rate_hz` 10 Hz：`mesh`、`tsdf_layer`・`tsdf_layer_marker`、`color_layer`・`color_layer_marker`（変わったブロックだけ、`layer_streamer_bandwidth_limit_mbps` 30 Mbps まで）。
+  - `publish_debug_vis_rate_hz` 2 Hz：`esdf_slice_bounds`・`workspace_bounds`・`groundplane_estimator_ground_pointcloud`・`groundplane_estimator_estimated_plane`。
+  - サービスを呼んだときだけ：`shapes_to_clear`（形の消去）、`esdf_service_pointcloud`（ESDF の問い合わせ）。
+  - `update_mesh_rate_hz` は `nvblox_node.cpp` では使われていない（メッシュは層の配信のときに作る）。
