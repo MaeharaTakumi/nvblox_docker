@@ -244,3 +244,72 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
 - bag の点群 290 スキャンを深度画像（16 × 912）に入れて数えた：1 リング 912 点、方位の間隔 0.40°（中央値）、1 スキャンで約 362°。
   1 画素の幅 0.395° の方が狭く、1 スキャンあたり 2 点以上入る画素が平均 139（約 1 % の点を捨てる）、点の入らない画素が平均 1,690（多くは返りの無い点）。
 - VLP-16 は 20 Hz（1200 rpm）で方位 0.4°、1 周 900 点なので、`yc_bag`・`yc_bag_vox01` の `lidar_width` を 900 にした。地図は作り直していない（効果は未確認）。
+
+## 2026-12-14
+
+### 14. ESDF の地面の扱い・ボクセル系の出力・`save_map`/`load_map` をソースで確かめる（ユーザーの質問）
+
+- 読んだソース：`isaac_ros_nvblox` のタグ `v4.6-0`（Dockerfile の apt `release-4.6` に合わせた）と、そのサブモジュール `nvblox_core`（commit `24eee49`）。
+  以下 `nvblox/…` は nvblox_core、`nvblox_ros/…` は isaac_ros_nvblox の中のパス。**コンテナに入っている deb の版とこのタグが同じかは確かめていない。**
+  設定は `config/param/{gazebo,yc_bag,yc_bag_vox01}/params.yaml`（ESDF の設定は 3 つとも同じ）。実験はしていない（ソースを読んだだけ）。
+
+#### 14.1 ESDF は地面をどう扱うか
+
+- 結論：**地面を地面として見分ける処理は無い**。今の設定（`esdf_mode: 2d`、`experimental_use_ground_plane_estimation: false`）では、
+  **`global_frame`（map）の $z$ が `esdf_slice_min_height`〜`esdf_slice_max_height`（0.0〜1.0 m）にある面だけを障害物に使う**。地面がこの範囲の下にあれば無視され、範囲に入れば障害物になる。
+- 処理の流れ：
+  - 地面の推定を使わないので平面は渡されず（`nvblox/src/mapper/multi_mapper.cpp:160-168`）、2D の ESDF は `updateEsdfSlice` に平面なしで入る（同 `:222-223`）。
+  - 平面なしの断面は「$z$ 一定の帯」：`z_min = esdf_slice_min_height`、`z_max = esdf_slice_max_height`、出力の高さ `esdf_slice_height`（`nvblox/src/integrators/esdf_integrator.cu:347-353`）。
+    帯の端は floor でボクセルの番号にする（`nvblox/include/nvblox/core/internal/impl/indexing_impl.h:105-115`）。$z_{min}=0$ なら $[0, v)$ のボクセル（$v$ はボクセルの大きさ）から入り、$z<0$ は入らない。
+  - 各 $(x, y)$ の列で、帯の中の観測済み（重み $\ge$ `esdf_integrator_min_weight`）のボクセルの TSDF の最小値をとる（`esdf_integrator.cu:955-967`、最小は `:145`）。
+
+    $$d_{\min}(x,y) = \min_{z_{min} \le z \le z_{max}} d(x,y,z)$$
+
+  - $d_{\min} \le 0$ なら「内部」（`:445-446`、`:125`）、さらに $|d_{\min}| \le$ `esdf_integrator_max_site_distance_vox` × $v$ なら「表面（site）」（`:450-453`、`:129`）。
+    ESDF はこの表面からの距離で、内部は負の距離になる（`nvblox/src/integrators/esdf_slicer.cu:62-67`）。
+  - つまり**帯の中に 1 つでも $d \le 0$（面の裏側）のボクセルがある列は障害物**になる。地面は上から見ると、地面より上が $d>0$、地面の下が $d<0$。
+    地面の高さを $h$ とすると、帯の一番下のボクセルが地面の下に入る（おおよそ $h > z_{min} + v/2$）ときに地面が障害物になる（ボクセルの中心で TSDF を持つと仮定した見積もり。中心で持つことは該当行を確認していない）。
+- このリポジトリの設定に当てはめると（推論。動かしては確かめていない）：
+  - **Gazebo**：床が map の $z \approx 12.3$ m（項目 3）なので、帯 0〜1 m には何も無く、**2D の ESDF は全部が未観測（未知）になるはず**。
+  - **YC の bag**：メッシュの範囲が $z$ −3.5〜10 m（項目 9）で、地面の高さが場所で変わる。地面が map の 0〜1 m（vox0.05 では約 0.025 m 以上）にある所では、**地面が障害物になる**はず。
+  - 使うには、帯を「地面より上・車体の高さまで」に合わせる（例：地面 $h$ に対し `esdf_slice_min_height` を $h + 0.1$ 程度）必要があるが、地面の高さが場所で変わると $z$ 一定の帯では合わない。
+- 地面の推定（実験的）を有効にした場合：TSDF から平面を推定し（`multi_mapper.cpp:161-165`）、帯は「その平面から `slice_height_above_plane_m` 上を下端、厚さ `slice_height_thickness_m`」になる（`esdf_integrator.cu:380-388`、`nvblox/include/nvblox/integrators/internal/cuda/esdf_integrator_slicing.cuh:37-57`）。
+  平面は 1 枚なので坂や段差には合わない。地面の候補の点を選ぶ高さ（`ground_points_candidates_min/max_z_m`、−0.1〜0.15 m）がどの座標系での値かは確かめていない。
+- 3D モード（`esdf_mode: 3d`）では帯を使わず全ボクセルで ESDF を作る（`multi_mapper.cpp:219-220`）。地面も他の面と同じく表面として扱う（地面を除く処理はソースに見当たらない）。
+
+#### 14.2 ボクセル系で具体的に何を出すか
+
+- `mapping_type: static_tsdf` で作られるボクセル系の配信（`nvblox_ros/src/lib/layer_publishing.cpp:586-636`）：
+  - `~/tsdf_layer`（`nvblox_msgs/VoxelBlockLayer`、RViz のプラグイン用）と `~/tsdf_layer_marker`（`Marker`）。
+    **出すボクセルは $d \le 0$ かつ 重み $>$ `layer_visualization_min_tsdf_weight`（0.1）のもの**（`:177-180`）、つまり**面のすぐ裏側（物体の内側）のボクセル**。面の手前の自由空間は出ない。
+    色は重み $w$ で $\mathrm{clamp}(w/5, 0, 1)$ を色に変えたもの（`:108-114`）。
+  - `~/color_layer`・`~/color_layer_marker`：形は TSDF と同じ選び方で、色だけ色の層から取る（`:768-781` 付近）。今は `use_color: false` なので色は積み上げられていない（何色で出るかは確かめていない）。
+  - `~/mesh`（`nvblox_msgs/Mesh`）。
+  - **占有（occupancy）の層は static_tsdf では出ない**。`~/dynamic_occupancy_layer`・`~/freespace_layer` は dynamic / people のモードだけ（`:615-635`）。
+    （前に「TSDF・占有・色の層の可視化」と説明したのは、占有の部分が今の設定には当てはまらない。）
+- 送り方：購読者がいる層だけを直列化し（`:638-672`）、**変わったブロックだけ**を帯域の上限（`layer_streamer_bandwidth_limit_mbps`、30 Mbps）の中で送る。消えたブロックは削除のメッセージで送る（`:420-424`）。
+  だから途中から購読すると前の分は届かない（項目 7 と同じ）。
+- ESDF の出力（2D モード。`nvblox_ros/src/lib/nvblox_node.cpp:781-878`）。ESDF の計算自体は購読者が無くても `update_esdf_rate_hz` で回るが、下の 3 つは購読者がいるときだけ作る（`:818-821`）：
+  - `~/static_esdf_pointcloud`（`PointCloud2`）：断面の 1 マス = 1 点、$z$ は `esdf_slice_height`（1.0 m）、**intensity が距離 [m]**（内部は負）。未知のマスは点を出さない
+    （`nvblox_ros/src/lib/conversions/esdf_slice_conversions.cu:54-67`）。
+  - `~/static_map_slice`（`nvblox_msgs/DistanceMapSlice`）：**距離 [m] の 2D 配列**（`resolution`・`width`・`height`・`origin`・`unknown_value`・`data`）。未知は `distance_map_unknown_value_optimistic`（1000.0）。nav2 のコストマップ用。
+    `output_pessimistic_distance_map: true` なので、未知を別の値にした `~/pessimistic_static_map_slice` も出る（`nvblox_node.cpp:799-805`）。
+  - `~/static_occupancy_grid`（`nav_msgs/OccupancyGrid`）：距離 $< 0.01$ m を 100（占有）、未知を −1、それ以外を 0（`nvblox/src/integrators/esdf_slicer.cu:99-108`）。
+    つまり**表面と内部だけが占有で、0〜100 の中間の値は無い**。
+  - 今の RViz の設定（`config/rviz/nvblox.rviz`）は `tsdf_layer` と `mesh` だけを購読していて、ESDF の 3 つは出ていない。
+
+#### 14.3 `save_map` / `load_map`（「マップ全体のシリアライズ保存と読み込み」）の中身
+
+- `~/save_map`（`nvblox_msgs/srv/FilePath`）：パスに `.nvblx` が無ければ付け（`nvblox_node.cpp:1654-1657`）、**静的な地図（static_mapper）の層をまとめて 1 つのファイルに書く**（`:1659`、`nvblox/src/mapper/mapper.cpp:446-448`）。
+  - ファイルは **SQLite のデータベース**（`nvblox/src/map_saving/serializer.cpp:29-32`）。層ごとに 2 つの表を作る（`:186-201`）：
+    `<層>_metadata`（ボクセルの大きさなどの設定）と `<層>_data`（ブロックの番号 `index_x, index_y, index_z` と、そのブロックのボクセルをそのままバイト列にした `data`）。
+  - 書ける層は TSDF・ESDF・色・占有・特徴・自由空間（`nvblox/include/nvblox/map_saving/internal/impl/common_types_impl.h:74-86`）のうち、地図が持っているもの。**メッシュは保存しない**（`mapper.cpp:483` のコメント「mesh layers can't be serialized yet」）。
+  - 「シリアライズ」は、GPU のメモリにあるボクセルのブロック（構造体の配列）をバイト列にしてファイルに書くこと。**TSDF の距離と重みをそのまま残す**ので、後で続きから積み上げられる。
+- `~/load_map`：`.nvblx` を読み、**今の地図を丸ごと置き換える**（足し合わせない）（`mapper.cpp:454-479`）。
+  - TSDF の層が無いファイルは失敗。ボクセルの大きさはファイルの値に変わる（`:464-476`）。
+  - 更新の記録を作り直す（`:481`）ので、次の ESDF・メッシュの更新は全ブロックをやり直す（`nvblox/src/map/blocks_to_update_tracker.cpp:97-105`）。メッシュはその場で TSDF から作り直す（`mapper.cpp:483-494`）。
+  - 座標を変える処理は無いので、**保存したときと同じ `global_frame`（map）の座標で使う前提**（推論）。読み込んだ後に来た点群は、その地図に続けて積み上がる（推論）。
+  - 対象は static_mapper だけ（dynamic_mapper は保存・読み込みしない）。
+- 似たもの：
+  - `~/save_ply`：見るための PLY。`.ply` を付ければメッシュだけ、付けなければフォルダに TSDF・ESDF のボクセル（点）とメッシュを書く（`nvblox_node.cpp:1600-1620`）。**PLY は `load_map` で読めない**。
+  - `after_shutdown_map_save_path`：終了時に **2D の ESDF の断面を占有格子の PNG と YAML**（nav2 の map_server の形）で書く（`nvblox_node.cpp:135-173`）。3D の地図は残らない。今は空で使っていない。
