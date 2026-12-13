@@ -63,3 +63,9 @@ nvblox_load_map() {
   [ -n "$1" ] || { echo "Usage: nvblox_load_map <name>"; return 1; }
   ros2 service call /nvblox_node/load_map nvblox_msgs/srv/FilePath "{file_path: /root/nvblox/maps/$1.nvblx}"
 }
+
+# bag を再生して地図を作り、/root/nvblox/maps/runs/<年_月日_時分>/ に地図（map.nvblx）・計算時間（CSV・集計）・設定（params.yaml）を保存する。
+# nvblox_record <env> <bag のフォルダ> [倍速（既定 1.0）] [rviz（true|false）]。先に nvblox_bag_env をしておく。中身は tools/nvblox_record.sh の先頭
+nvblox_record() {
+  bash /root/nvblox/tools/nvblox_record.sh "$@"
+}

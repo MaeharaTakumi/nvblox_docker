@@ -317,3 +317,16 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
 - **3 倍速での取りこぼし**：届いた数と積んだ数の差は 1 倍速・3 倍速とも、bag の 20 s 以降は終わりまで 391 のまま（途中の 392 は待ち行列に 1 個あるとき）。最初の約 19 s 以外に積めなかった点群は無い。
 
 ![メッシュなしの RViz](dev_log_images/bldg10_rviz_nomesh.png)
+
+### 17. 1 回ごとのフォルダに地図・計算時間・設定を保存する道具（ユーザー指示）
+
+- `tools/nvblox_record.sh`（コンテナでは `nvblox_record <env> <bag> [倍速] [rviz]`）：`maps/runs/<年_月日_時分>/` を作り、bag を再生して地図を作り、次を保存する。
+  `params.yaml`（使った設定の写し）、`run_info.txt`（env・bag・倍速・domain・再生の始まりと終わりの時刻）、`map.nvblx`（`~/save_map`）、
+  `timings_summary.txt`（`~/save_timings`。処理ごとの回数・合計・平均・標準偏差・最小・最大）、`cpu_timings.csv`・`gpu_timings.csv`（処理 1 回ごと）、
+  `nvblox.nsys-rep`（nsys の元の記録）、`nvblox.log`。`maps/` の下なので git の対象外。
+- 計算時間は nvblox_node を `nsys profile -t cuda,nvtx` の下で動かして取る。nvblox の `timing::Timer` は NVTX の範囲（Start/End）も出す（`timing.cpp`）ので、
+  `tools/nvblox_nsys_to_csv.py` が `nsys export --type sqlite` の `NVTX_EVENTS` から CPU 側、`nsys stats --report nvtx_gpu_proj_trace` から GPU 側
+  （範囲の中の最初の GPU 処理の始まりから最後の終わりまで）を CSV にする。列は `name, wall_epoch_s, t_from_bag_start_s, duration_ms`。
+- 10 号館の bag を 1 倍速で記録した（`maps/runs/2026_1214_0519`、地図 135 MiB・CSV 19 MB と 8 MB・nsys 37 MB）。
+  `cpu_timings.csv` の回数と平均は `timings_summary.txt` と同じ（例：`ros/lidar` 5,423 回、0.718 ms）。
+  nsys の下では点群 1 個の処理が 0.645 ms（項目 15）→ 0.718 ms と約 1 割遅い。積み上げた点群の数は同じ 5,423 個。
