@@ -70,8 +70,8 @@ def main():
     cax = make_axes_locatable(ax).append_axes('right', size='2%', pad=0.1)   # 色の目盛りを図の高さに合わせる
     fig.colorbar(sm, cax=cax)
     ax.set_title(f'{title}　{name[7:-4]}、{resolution:g} m、灰色は未観測')
-    ax.set_xlabel('map x [m]')
-    ax.set_ylabel('map y [m]')
+    ax.set_xlabel('x(m)')
+    ax.set_ylabel('y(m)')
     fig.tight_layout()
     fig.savefig(stem + '_figure.png')
     print(f'{stem}.png ({img.shape[1]} x {img.shape[0]} px), {stem}.yaml, {stem}_figure.png')
