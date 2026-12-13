@@ -8,6 +8,7 @@
 #   run_info.txt      … env・bag・倍速・時刻など
 #   map.nvblx         … 地図（~/save_map。TSDF・ESDF などの層。メッシュは入らない）
 #   timings_summary.txt … 1 周の集計（~/save_timings。処理ごとの回数・合計・平均・標準偏差・最小・最大）
+#   esdf_slice.csv    … 最後の 2D の ESDF の断面（x,y,z,distance。esdf_slice_recorder.py。再生中は購読するので断面の計算がその分増える）
 #   cpu_timings.csv   … 処理 1 回ごとの CPU 側の時間（nvblox_nsys_to_csv.py）
 #   gpu_timings.csv   … 処理 1 回ごとの GPU 側の時間（同上）
 #   nvblox.nsys-rep   … nsys の元の記録（nsys-ui で開ける）
@@ -60,10 +61,13 @@ fi
 until ros2 service list 2>/dev/null | grep -q /nvblox_node/save_map; do sleep 1; done
 sleep 2
 
+python3 ${TOOLS}/esdf_slice_recorder.py "$RUN/esdf_slice.csv" &
+ESDF_PID=$!
 echo "bag_play_start_epoch_s: $(date +%s.%N)" >> "$RUN/run_info.txt"
 ros2 bag play "$BAG" --clock ${CLOCK_HZ} --rate "$RATE"
 echo "bag_play_end_epoch_s: $(date +%s.%N)" >> "$RUN/run_info.txt"
 sleep ${SETTLE_S}
+kill -INT ${ESDF_PID}; wait ${ESDF_PID}
 
 ros2 service call /nvblox_node/save_map nvblox_msgs/srv/FilePath "{file_path: $RUN/map.nvblx}" | tail -1
 ros2 service call /nvblox_node/save_timings nvblox_msgs/srv/FilePath "{file_path: $RUN/timings_summary.txt}" | tail -1

@@ -330,3 +330,29 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
 - 10 号館の bag を 1 倍速で記録した（`maps/runs/2026_1214_0519`、地図 135 MiB・CSV 19 MB と 8 MB・nsys 37 MB）。
   `cpu_timings.csv` の回数と平均は `timings_summary.txt` と同じ（例：`ros/lidar` 5,423 回、0.718 ms）。
   nsys の下では点群 1 個の処理が 0.645 ms（項目 15）→ 0.718 ms と約 1 割遅い。積み上げた点群の数は同じ 5,423 個。
+
+### 18. ボクセル 0.05 m の TSDF と Log-odds を比べる（ユーザー指示）
+
+- 設定：`config/param/bldg10_bag_tsdf_vox005`（`mapping_type: static_tsdf`）と `bldg10_bag_occ_vox005`（`static_occupancy`）。違いは mapping_type だけで、
+  どちらも voxel_size 0.05、減衰なし、メッシュなし、ESDF の帯は床 + 0.2〜1.0 m。`nvblox_record`（RViz なし、1 倍速）で記録した。
+  `nvblox_record` に、最後の ESDF の断面を `esdf_slice.csv` に書く `tools/esdf_slice_recorder.py` を足した（両方とも同じ条件で購読している）。
+- Log-odds の ESDF：mapping_type が占有のとき、ESDF は占有の層から作る（nvblox の `mapper.cpp`）。log-odds が logit(0.5) より大きいボクセル（確率 > 0.5）を障害物とみなす
+  （`esdf_integrator.cu` の `OccupancySiteFunctor`、`esdf_integrator.h` の `occupied_threshold_log_odds_`）。占有の層は RViz に出す配信が無い（静的な占有は配信しない。`layer_publishing.cpp`）。
+- 結果（`maps/runs/2026_1214_0541`＝TSDF、`2026_1214_0546`＝Log-odds）：
+
+  | | TSDF | Log-odds |
+  |---|---|---|
+  | 積み上げた点群 | 5,423 | 5,423 |
+  | 点群 1 個（`ros/lidar`、CPU 側の平均 / 95 % 点） | 1.14 / 1.37 ms | 1.15 / 1.40 ms |
+  | 層への積み上げ（`tsdf/integrate`・`occupancy/integrate`） | 0.82 ms | 0.84 ms |
+  | ESDF（`ros/esdf`、5 Hz） | 4.9 ms | 4.9 ms |
+  | nvblox_node の VRAM（1 s ごとの最大） | 1,726 MiB | 1,466 MiB |
+  | 地図（.nvblx） | 703 MiB（TSDF 118,905 ブロック） | 646 MiB（占有 118,904 ブロック） |
+  | ESDF の障害物の点（距離 ≦ 0） | 100,656 | 103,036 |
+
+  - 計算時間はほぼ同じ。どちらも最長の `ros/tick`（1.5〜1.6 s）は bag の後の `save_map`・`save_timings`（項目 15 のとおり tick の中で実行）。
+  - ESDF の断面：両方にある 664,213 点で、距離の差（Log-odds − TSDF）は中央値 −0.05 m（1 ボクセル）、|差| ≦ 0.10 m が 75 %。
+    障害物の点は、両方 72,649、TSDF だけ 14,719、Log-odds だけ 30,336。Log-odds には通路の中（x 46〜56 m・y ≈ 35 m）に TSDF に無い障害物がある。原因は未確認。
+  - 0.1 m（項目 14）と比べて、点群 1 個は 0.72 → 1.14 ms、ESDF は 2.4 → 4.9 ms（どちらも nsys の下）。
+
+![TSDF と Log-odds の ESDF](dev_log_images/bldg10_tsdf_vs_logodds_vox005.png)
