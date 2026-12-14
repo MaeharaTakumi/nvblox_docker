@@ -432,3 +432,12 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
   メッセージは毎回 2 万〜3 万 B 大きくなるので、8 MiB 未満では毎回別の箱になり、新しいメモリを確保してページフォールトが起きる。8 MiB を超えると同じ箱のメモリを使い回せる。下がったのはメッセージが 853 万 B（53.2 万点）になった時。
   - 確かめ：`tools/alloc_growth_test.cpp`（25 KB ずつ大きくなる vector を作って捨てる）。TBB では 8.45 MB を超えたところで 1 回 3.2 → 0.53 ms、ページフォールト 2,060 → 6 回に下がった。glibc の malloc では下がらない。
   - glibc の `MALLOC_MMAP_THRESHOLD_` を付けて走らせた run（2026_1214_0824）は 0541 と同じ形だった（TBB の malloc なので効かない）。
+
+### 26. ESDF の求め方（ユーザー質問）
+
+- 出典：nvblox の公開ソース（tree 5bd2d73）`nvblox/src/integrators/esdf_integrator.cu`（以下 e.cu）・`esdf_slicer.cu`。タイマーの名前は計測と一致するが、版が配布の 4.6.0 と完全に同じかは未確認。
+- 2D（`esdf_mode: 2d`）：断面の各 (x, y) について、z が `esdf_slice_min_height`〜`max_height`（12.44〜13.24 m）の観測済みボクセルを 1 つにまとめる（e.cu:842-1006）。TSDF は距離の最小、占有は log-odds の最大。
+- サイト（障害物）：TSDF は $d \le 0$ かつ $|d| \le$ `esdf_integrator_max_site_distance_vox`×ボクセル（0.05 m）、観測済みは $w \ge$ `esdf_integrator_min_weight`（e.cu:119-151）。占有は $L > \mathrm{logit}(0.5) = 0$（e.cu:153-187、`esdf_integrator.h:418`）で、内側はすべてサイト。
+- 伝播（e.cu:1558-1589）：ブロック（8×8×8）の中で x・y・z の各軸に前後 2 回の掃引（e.cu:621-679）→ ブロックの面を越えて隣に渡す（e.cu:681-718）→ 変わったブロックだけでまた掃引、を変化が無くなるまで。値はボクセル単位の二乗距離と最寄りのサイトへの向き。上限 `esdf_integrator_max_distance_m` 2 m。
+- 出力（esdf_slicer.cu:60-68）：$\text{距離} = s\sqrt{D}$（$s$ はボクセルの大きさ）、内側なら負。TSDF では内側でもサイトでない（$d < -0.05$ m）ボクセルが負になる。占有では内側はすべてサイト（0）なので負は出ない（項目 23 の 12 % と 0 %）。
+- 未観測（`unobserved_esdf_policy: kIgnore`）は ESDF でも未観測のまま（e.cu:518-524）。
