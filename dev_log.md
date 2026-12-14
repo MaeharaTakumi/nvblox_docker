@@ -441,3 +441,14 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
 - 伝播（e.cu:1558-1589）：ブロック（8×8×8）の中で x・y・z の各軸に前後 2 回の掃引（e.cu:621-679）→ ブロックの面を越えて隣に渡す（e.cu:681-718）→ 変わったブロックだけでまた掃引、を変化が無くなるまで。値はボクセル単位の二乗距離と最寄りのサイトへの向き。上限 `esdf_integrator_max_distance_m` 2 m。
 - 出力（esdf_slicer.cu:60-68）：$\text{距離} = s\sqrt{D}$（$s$ はボクセルの大きさ）、内側なら負。TSDF では内側でもサイトでない（$d < -0.05$ m）ボクセルが負になる。占有では内側はすべてサイト（0）なので負は出ない（項目 23 の 12 % と 0 %）。
 - 未観測（`unobserved_esdf_policy: kIgnore`）は ESDF でも未観測のまま（e.cu:518-524）。
+
+### 27. RViz の ESDF の断面を Tiles で表示する・表示の z の範囲（ユーザー指示・質問）
+
+- 4 つの RViz の設定（`config/rviz/*.rviz`）の `NvbloxEsdfSlice`（`/nvblox_node/static_esdf_pointcloud`）を `Style: Flat Squares` → `Tiles` にした。
+  一辺 `Size (m)` はボクセルに合わせ、`bldg10_bag.rviz` は 0.1 m、`bldg10_bag_tsdf_vox005.rviz`・`bldg10_bag_occ_vox005.rviz` は 0.05 m、`nvblox.rviz`（gazebo・yc_bag・yc_bag_vox01 が使う）は 0.05 m（yc_bag_vox01 は 0.1 m なので隙間が出る）。
+  - Tiles は rviz2 の `point_cloud_common.cpp:114` の選択肢（`RM_TILES`）。描き方は `billboard_tile.vert` で、点を一辺 Size (m) の正方形として固定の向き（法線 $-z$・上 $+y$、`point_cloud.cpp` の `common_direction_`・`common_up_vector_`）に描く。つまり点群のフレーム（map）の x-y 平面に置かれ、カメラの向きで形が変わらない。Flat Squares はカメラの方を向く正方形。いずれも ros2/rviz jazzy ブランチで確認（コンテナは ros-jazzy-rviz2）。
+- **表示の z**：断面の点群の点はすべて z = `esdf_slice_height`（bldg10_bag 系は 12.44 m、gazebo・yc_bag 系は 1.0 m）の 1 枚の平面にある。
+  isaac_ros_nvblox（main 6ae3b67）の `esdf_slice_conversions.cu:64` で `point.z = slice_height`、その値は `nvblox_node.cpp:826-854` で `esdf_integrator().esdf_slice_height()`。
+- **その平面の値が使う z の範囲**：map の z が `esdf_slice_min_height`〜`esdf_slice_max_height`（bldg10_bag 系は 12.44〜13.24 m、床 + 0.2〜1.0 m。gazebo・yc_bag 系は 0〜1.0 m）の観測済みボクセルを 1 枚にまとめて計算した 2D の ESDF（項目 26、nvblox 5bd2d73 の `esdf_integrator.cu:347-375` の `ConstantZSliceDescription`）。
+  出力の層は `esdf_slice_height` を含む z のボクセルに書く（`esdf_integrator.cu:1056-1058`）。表示の高さ 12.44 m は帯の下端と同じ値にしてあるだけで、帯の中の 12.44 m の高さだけを切った断面ではない。
+- 確認していないこと：配布の 4.6.0 のソースが上の行番号と同じか。RViz で実際に表示を見てはいない。

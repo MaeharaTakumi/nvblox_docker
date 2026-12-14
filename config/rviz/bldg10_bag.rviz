@@ -116,6 +116,7 @@ Visualization Manager:
       Value: false
     # nvblox の 2D の ESDF（nvblox_node の ~/static_esdf_pointcloud。点の色＝障害物までの距離 [m]）
     # ESDF の層は購読者がいなくても更新されるが、2D の断面（この点群）は購読者がいるときだけ作って配信する（nvblox_node.cpp の sliceAndPublishEsdf）
+    # 表示は Tiles（点を一辺 Size (m) の正方形として点群のフレームの x-y 平面に描く）。大きさはボクセルに合わせて 0.1 m（bldg10_bag の voxel_size）。点の z はすべて esdf_slice_height
     - Alpha: 1
       Autocompute Intensity Bounds: true
       Autocompute Value Bounds:
@@ -137,7 +138,7 @@ Visualization Manager:
       Selectable: false
       Size (Pixels): 3
       Size (m): 0.10000000149011612
-      Style: Flat Squares
+      Style: Tiles
       Topic:
         Depth: 5
         Durability Policy: Volatile
