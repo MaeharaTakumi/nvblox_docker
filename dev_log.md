@@ -335,3 +335,35 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
   4. **ESDF の帯に使う**：帯の下端を「平面から `slice_height_above_plane_m` 上」、厚さを `slice_height_thickness_m` にする（14.1）。平面がほぼ垂直（法線の $z$ 成分 $<10^{-4}$）なら $z=0$ の平面に置き換える（`esdf_integrator.cu:227-235`）。
 - 性質（ソースからの推論）：ESDF を更新するたび（5 Hz）に TSDF の全ブロックから推定し直す。平面は地図全体で 1 枚なので、坂や段差のある屋外（YC の bag）には合わない。
   候補の高さの範囲が map の $z$ なので、Gazebo（床 $z \approx 12.3$ m）では既定の範囲に点が無く、推定は失敗する（失敗すると平面なしの $z$ 一定の帯に戻る：`multi_mapper.cpp:160-168`）。
+
+## 2026-12-15
+
+### 15. 2D の ESDF の計算の順序（ユーザーの質問、理論のみ）
+
+- 結論：**3D の TSDF を先に 2D に潰し、その 2D の面の上だけで ESDF を計算する**。3D の ESDF を作ってから切り出すのではない。
+  ソースは項目 14 と同じ（isaac_ros_nvblox `v4.6-0`、nvblox_core `24eee49`）。実験はしていない。
+- 流れ（`esdf_mode: 2d`。`nvblox/src/mapper/multi_mapper.cpp:222-223` → `nvblox/src/mapper/mapper.cpp` の `updateEsdfSlice` → `integrateSlice`）：
+  1. **潰す（3D → 2D）**：`integrateSliceTemplate` は先に `markSitesInSlice` を呼ぶ（`nvblox/src/integrators/esdf_integrator.cu:325-327`）。
+     更新されたブロックの $z$ 番号を出力の高さ（`esdf_slice_height`）のものに置き換えて 1 列に 1 つにし、ESDF のブロックはその高さにだけ確保する（`:1052-1089`）。
+     各 $(x,y)$ の列で帯 $[z_{min}, z_{max}]$ の観測済みの TSDF の最小値をとる（`:955-967`、14.1 の式）。
+
+     $$d_{\min}(x,y) = \min_{z_{min} \le z \le z_{max}} d(x,y,z)$$
+
+     この $d_{\min}$ から「内部・表面（site）・観測済み」を決め、**出力の高さの 1 層のボクセルにだけ**書く（`:977-993`）。
+  2. **2D の ESDF を計算する**：次に `computeEsdf`（`:328-340`、本体 `:1558-1590`）。3D と同じ関数で、
+     ブロックの中で $x \to y \to z$ の順に前後 2 方向へ掃引し（`:1483-1520`、`:621-679`）、隣のブロックへ伝える（`:1416-1470`）ことを、更新が無くなるまで繰り返す。
+     各ボクセルは一番近い site への向き $\mathbf{p}$（ボクセル単位の整数ベクトル）とその長さの 2 乗を持ち、距離は
+
+     $$D = v \sqrt{\lVert \mathbf{p} \rVert^2}$$
+
+     （$v$ はボクセルの大きさ。`nvblox/src/integrators/esdf_slicer.cu:64`）。上限は `esdf_integrator_max_distance_m`（2.0 m）。
+- 同じ関数なのに 2D になる理由：
+  - ESDF のボクセルは最初は未観測（`observed = false`、`nvblox/include/nvblox/map/voxels.h:57-61`）。1. で観測済みになるのは出力の高さの 1 層だけ。
+  - $z$ 方向の掃引は未観測のボクセルを飛ばし（`esdf_integrator.cu:647-649`）、隣への伝搬も未観測には書かない（`:695-699`）。
+    上下のブロックは確保されていないので、ブロックをまたぐ伝搬も起きない（`:1245-1246`）。
+  - だから site も伝搬も 1 層の中だけになり、$\mathbf{p}$ の $z$ 成分は 0 のまま、$D = v\sqrt{p_x^2 + p_y^2}$ という **$(x,y)$ 面の中の距離**になる（推論）。
+- 3D の ESDF（`esdf_mode: 3d`）は別の経路で、全ブロックの TSDF から 3D の site を作り、同じ `computeEsdf` で 3D に伝える（`mapper.cpp` の `updateEsdf`、`multi_mapper.cpp:219-220`）。
+  2D と 3D は同時には作れない（`mapper.cpp:218-219, 244-245` の CHECK）。ROS の断面の出力（`~/static_map_slice` など）は 2D のときだけ（`nvblox_ros/src/lib/nvblox_node.cpp:781`）。
+- 注意：
+  - 帯の中のどの高さに物体があっても、出力の高さ（1.0 m）の面での障害物として扱われる。高さの情報は潰した時点で消える。
+  - 掃引と隣への伝搬は「近い site の向き」を受け渡すやり方で、厳密なユークリッド距離変換と常に一致するかは確かめていない。
