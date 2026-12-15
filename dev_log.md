@@ -367,3 +367,42 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
 - 注意：
   - 帯の中のどの高さに物体があっても、出力の高さ（1.0 m）の面での障害物として扱われる。高さの情報は潰した時点で消える。
   - 掃引と隣への伝搬は「近い site の向き」を受け渡すやり方で、厳密なユークリッド距離変換と常に一致するかは確かめていない。
+
+### 16. 2D の ESDF は連続か・指定した位置の ESDF を出せるか（ユーザーの質問、理論のみ）
+
+ソースは項目 14 と同じ。実験はしていない。
+
+#### 16.1 ESDF が連続になる保証はあるか
+
+- 結論：**連続になる保証は無い**。ESDF は格子の上の離散的な値で、さらに次の理由で値が飛ぶ。
+  1. **値はボクセルごと**：各ボクセルは一番近い site への整数のベクトル $\mathbf{p}$ だけを持ち（`nvblox/include/nvblox/map/voxels.h:63-66`）、距離は
+
+     $$D = \pm\, v \sqrt{p_x^2 + p_y^2}, \quad p_x, p_y \in \mathbb{Z}$$
+
+     （`nvblox/src/integrators/esdf_slicer.cu:62-67`）。取りうる値も $v\sqrt{n}$（$n$ は 2 つの平方の和）にとびとびになる。ボクセルの間の値は定義されていない。
+  2. **上限で平らになる**：`esdf_integrator_max_distance_m`（2.0 m）より遠い所は伝搬しない（`esdf_integrator.cu:1567-1570`、`:695-699`）。上限の外は一定の値になる。
+  3. **未知の所は特別な値**：断面の未知は 1000.0（悲観的な方は別の値）で、観測済みとの境で値が飛ぶ（`nvblox_ros/src/lib/conversions/esdf_slice_conversions.cu:54-58`）。
+  4. **伝搬は近似のやり方**：ブロックの中を軸ごとに掃引し、隣のブロックへ「近い site の向き」を渡す（`esdf_integrator.cu:621-679, 1416-1470`）。
+     正確なユークリッド距離の変換なら隣り合うボクセルで $|D(a) - D(b)| \le \lVert a - b \rVert$（1-リプシッツ）が成り立つ。しかし、このやり方でいつも正確な最近の site が求まるという保証は、ソースにもコメントにも見当たらない。
+  5. **高さ方向はもともと無い**：帯の中を最小値で潰すので（項目 15）、高さについての連続性は考えていない。
+- 連続な値が要るときは、使う側で補間する。nvblox のライブラリには ESDF の 3 線形補間（8 つのボクセルの値から、`nvblox/src/interpolation/interpolation_3d.cpp:39-53, 73-96`）がある。
+  しかし nvblox_ros からは使われていない。また 8 つのボクセルがすべて観測済みでないと失敗する（`nvblox/include/nvblox/interpolation/internal/impl/interpolation_3d_impl.h:105-117`）。
+  2D の ESDF は観測済みのボクセルが 1 層しか無いので、この 3D の補間はいつも失敗するはず（推論）。補間しても値は連続（$C^0$）になるだけで、勾配はボクセルの境で飛ぶ。
+
+#### 16.2 指定した位置の ESDF を出せるか
+
+「計算する層の高さを指定できるか」と「任意の点で値を問い合わせられるか」の 2 つの読み方で答える。
+
+- **層の高さ**：指定できる。`esdf_slice_height`（既定 1.0 m）が、2D の ESDF を書く高さと、出力の点群の $z$ を決める（`esdf_integrator.cu:1052-1058`、`nvblox_ros/src/lib/conversions/esdf_slice_conversions.cu:64`）。
+  障害物として使う高さの範囲は別のパラメータで、`esdf_slice_min_height`〜`max_height` で決まる（14.1）。
+  - 層は 1 枚だけで、複数の高さは作れない。
+  - パラメータは起動時に読む（`nvblox_ros/src/lib/mapper_initialization.cpp:279`）。実行中に変える仕組み（パラメータの変更のコールバック）は nvblox_ros の中に見当たらない。
+- **任意の点での問い合わせ**：
+  - ROS のサービス `~/get_esdf_and_gradient`（`nvblox_msgs/srv/EsdfAndGradients`）がある。これは**指定した直方体（AABB）の中の ESDF を、ボクセルの格子の符号付き距離 [m] の 3D 配列で返す**もので（`nvblox_ros/src/lib/conversions/esdf_and_gradients_conversions.cu:31-47, 53-123`）、点を指定する形ではない。
+    名前に gradient とあるが、返すのは距離だけで、勾配はこの変換の中では計算していない。`frame_id` が `global_frame` と違うと失敗する（`nvblox_node.cpp:1798-1806`）。
+  - **このサービスは 3D モード専用**で、`esdf_mode: 2d` で呼ぶと FATAL のログを出して**ノードが終了する**（`exit(1)`、`nvblox_node.cpp:1782-1789`）。今の設定（2d）では使えない。
+  - 2D モードで値を知るには、`~/static_map_slice`（距離 [m] の 2D 配列、`origin` と `resolution` 付き）を受け取り、使う側で点の位置からマスを引くしかない。マスの番号は
+
+    $$i = \left\lfloor \frac{x - x_0}{r} \right\rfloor, \quad j = \left\lfloor \frac{y - y_0}{r} \right\rfloor$$
+
+    （$x_0, y_0$ は `origin`、$r$ は `resolution`）。メッセージの並び（行と列のどちらが $x$ か）は確かめていない。
