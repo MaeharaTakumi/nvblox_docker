@@ -473,10 +473,18 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
   | bldg10_bag_tsdf_vox005 | `nvblox bldg10_bag` |
   | bldg10_bag_occ_vox005 | `nvblox bldg10_bag true mapping_type:=static_occupancy` |
 
-- 確かめたこと（ホストの ROS 2 Jazzy。コンテナの nvblox_node ではまだ動かしていない）：
+- 確かめたこと（ホストの ROS 2 Jazzy）：
   - 同じ名前のノード（rclpy、渡された値をすべて宣言）に `ros-args` を渡すと、rcl が全 yaml を読み、重ねた値と一致した。`nvblox_launch:` の値はノードに入らない。付け替えも効く。
   - launch の `launch_nodes` が作るノードの設定、生成した RViz の設定（gazebo・bldg10_bag は古いものと同じ。yc_bag は視点の中心が base_footprint → velodyne。この bag に base_footprint は無い）。
   - `nvblox_record.sh` を ros2・nsys をスタブにして空回しし、引数・run のファイル・間違った場所名や引数のエラーを確かめた。
+- コンテナで確かめたこと（`/root/nvblox` のまま。ros2_ws にはしない：ビルドするものが無く、ビルドしないコンテナは octomap・jt128 と同じ `/root/<名前>` にしている）：
+  - `nvblox bldg10_bag false mapping_type:=static_occupancy voxel_size:=0.1`：`ros2 param get` で引数・センサ・場所の値が付いていること、点群を `/velodyne_points` から受けることを確かめた。
+    出る WARN（`kInverseSquareWeight` などが not recognized）は前の run にも同じ 4 つが出ている（nvblox のもの）。
+  - `nvblox_record bldg10_bag <10号館通路1周の bag> 1.0 false` → `maps/runs/2026_1217_1702`。同じ設定だった前の run（2026_1214_0541：bldg10_bag_tsdf_vox005）と比べた：
+    - nvblox_node が起動時に書き出す設定 99 項目、`params_dump.yaml` と前の params.yaml の 163 項目：違い 0。
+    - 受けた点群 5814・積分 5423・ESDF の更新 1425 回：同じ。1 回の時間（点群 1.135 ms、ESDF 4.73 ms）も前（1.140・4.90 ms）とほぼ同じ。
+    - 最後の ESDF の断面：点の 92.2% が同じ距離、99% の点で差 0.107 m 以下。前の同じ設定の 2 回（0541 と 0824）どうしも 94.4%・0.100 m で、回すたびに出る違いと同じくらい。
+  - `nvblox bldg10_bag`（RViz あり）：起動した直後の視点は Distance 95・Yaw 4.71・Pitch 1.2・Focal Point (45, 31, 12.4)、メッシュは切れ、ESDF の断面と TSDF のボクセルが出た。
 - JT128 の上下の角度：nvblox の公開ソース `nvblox/include/nvblox/sensors/lidar.h` は「正の数で書く」、`internal/impl/lidar_impl.h` は負を渡しても符号を反転して使う。
   一番上 90.5° は 90° を超えるが、確かめの処理は無い（配布の 4.6 と同じかは未確認。試していない）。
 - 未コミットの変更があった `config/param/bldg10_bag_tsdf_vox005`・`config/param/yc_bag_vox01` は消さずに残した（どう扱うかはユーザーが決める）。
