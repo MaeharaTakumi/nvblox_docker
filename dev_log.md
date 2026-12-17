@@ -488,3 +488,14 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
 - JT128 の上下の角度：nvblox の公開ソース `nvblox/include/nvblox/sensors/lidar.h` は「正の数で書く」、`internal/impl/lidar_impl.h` は負を渡しても符号を反転して使う。
   一番上 90.5° は 90° を超えるが、確かめの処理は無い（配布の 4.6 と同じかは未確認。試していない）。
 - 未コミットの変更があった `config/param/bldg10_bag_tsdf_vox005`・`config/param/yc_bag_vox01` は消さずに残した（どう扱うかはユーザーが決める）。
+
+### 28. 2D の占有格子地図の配信（ユーザー質問：占有や TSDF の壁のセルを 2D にして配信できるか）
+
+- nvblox は `/nvblox_node/static_occupancy_grid`（nav_msgs/OccupancyGrid）として配信している（ESDF の更新ごと、5 Hz。購読者がいるときだけ。項目 23）。
+  元は 2D の ESDF の断面で、TSDF・占有（log-odds）のどちらの地図からでも作られる（壁＝サイトの決め方は項目 26）。
+- 値の決め方：動いている nvblox_node（`nvblox bldg10_bag`、TSDF 0.05 m）で `static_map_slice`（nvblox_msgs/DistanceMapSlice、セルごとの距離）と同時に受けて、セルごとに比べた。
+  - 断面が不明（`unknown_value` 1000）→ **-1**、距離 ≤ 0 → **100**、距離 > 0 → **0**。4 つの格子（各 約 110 万セル）で外れるセルは 0。中間の値（0〜100 の間のコスト）は無い。
+  - 格子は約 0.2 s 前（ESDF の更新 1 回前）の断面と一致した（同じ周の断面とは 256 セル違う）。
+  - 格子の origin の z は 0（断面は z = 12.44）。RViz の Map 表示では z = 0 に出る（10 号館では床より 12 m 下）。
+  - 距離のしきい値（≤ 0）を変える nvblox_node のパラメータは `node_params.hpp` に無い。
+- bag を前より手前の時刻から流し直すと（Detected jump back in time）、その時刻を越えるまで `static_map_slice`・`static_occupancy_grid` が届かなかった（2 回）。流し直すときは nvblox を起動し直す。
