@@ -1,0 +1,11 @@
+# 地図の積み上げと ESDF（nvblox_node の static_mapper。mapping_type が static_tsdf・static_occupancy のとき使う）。
+# どれも既定のままで、変えるときの候補として書いておく。ESDF の断面の高さは床の高さで変わるので sites/ に書く。
+# mapping_type: dynamic のときは dynamic_mapper: の節も使う（書いていないので既定。項目は defaults_4.6.0.yaml）。
+
+/**:
+  ros__parameters:
+    static_mapper:
+      lidar_projective_integrator_max_integration_distance_m: 10.0  # 点群を積み上げる距離の上限 [m]（既定 10.0）
+      projective_integrator_truncation_distance_vox: 4.0           # TSDF の打ち切りの距離 [ボクセル]（既定 4.0）
+      raycast_subsampling_factor: 4                                # 光線の間引き（既定 4）
+      esdf_integrator_max_distance_m: 2.0                          # ESDF の距離の上限 [m]（既定 2.0）

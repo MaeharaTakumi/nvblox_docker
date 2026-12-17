@@ -1,0 +1,19 @@
+# 場所 gazebo：Gazebo（コンテナ 20261002）の走行と自己位置推定（コンテナ test）から地図を作る。TF は EKF の map -> base_footprint。
+# 起動：nvblox gazebo（ros2 launch /root/nvblox/config/nvblox.launch.py site:=gazebo）
+
+# launch と nvblox_record.sh だけが読む節（この名前のノードは無いので nvblox_node・rviz2 には効かない）
+nvblox_launch:
+  ros__parameters:
+    sensors: [vlp16_gazebo]   # 重ねる sensors/<名前>.yaml（引数 sensors:= で変えられる）
+    rviz_view: robot          # RViz の視点：robot は map_clearing_frame_id に付いて動く、map は rviz_map_view で map に固定（引数 view:=）
+    rviz_mesh: true           # RViz でメッシュを表示する（購読するとメッシュが作られる。引数 mesh:=）
+
+# nvblox_node と rviz2 の両方に渡す
+/**:
+  ros__parameters:
+    use_sim_time: true        # Gazebo の /clock に従う（既定 false）
+    # ロボットのフレーム（既定 base_link）。地図の消去の中心、表示の枠の中心、RViz の視点の中心（rviz_view: robot）
+    map_clearing_frame_id: base_footprint
+    esdf_slice_bounds_visualization_attachment_frame_id: base_footprint
+    workspace_height_bounds_visualization_attachment_frame_id: base_footprint
+    ground_plane_visualization_attachment_frame_id: base_footprint

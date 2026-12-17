@@ -1,0 +1,223 @@
+# nvblox_node（nvblox_ros 4.6.0、ros-jazzy-isaac-ros-nvblox）の全項目と既定値。**参照用で、launch は読み込まない。**
+# 既定値は nvblox_node を起動して ros2 param dump・describe で確かめたもの（2026-11-17、dev_log.md の 2）。
+# 値を変えるときは、この行を mode・rates・mapper・publish・sensor・sensors/・sites/ のどれかに写して変える（重ね方は nvblox_config.py の先頭）。
+# nvblox を新しくすると既定が変わることがある。実際に使った値は nvblox_record が run のフォルダに params_dump.yaml として残す。
+
+nvblox_node:
+  ros__parameters:
+    use_sim_time: false                 # /clock の時刻に従う（Gazebo・bag では true）
+
+    # ---------- フレームと姿勢 ----------
+    global_frame: odom                  # 地図の基準のフレーム
+    use_tf_transforms: true             # センサの姿勢を TF から引く
+    use_topic_transforms: false         # 姿勢を transform・pose のトピックから受ける
+    pose_frame: base_link               # use_topic_transforms のときの車体のフレーム
+
+    # ---------- 入力 ----------
+    use_lidar: true                     # 点群（購読 pointcloud）を使う
+    use_depth: true                     # 深度画像を使う
+    use_color: true                     # カラー画像を使う
+    use_segmentation: false             # 人などの切り出しを使う
+    num_cameras: 1                      # カメラの数（use_depth・use_color のとき。既定 1）
+    # 入力の購読の QoS。この値の購読は ros2 topic info -v で BEST_EFFORT・VOLATILE（RELIABLE の配信も受けられる。dev_log.md の 3）
+    input_qos: SYSTEM_DEFAULT
+    input_qos_depth: 0                  # 入力の購読の履歴の深さ（0 なら QoS の既定。既定 0）
+    maximum_input_queue_length: 10      # 処理を待つ入力の数の上限（溢れたら古いものを捨てる。既定 10）
+
+    # ---------- LiDAR（点群を幅 × 高さの深度画像に投影して積み上げる） ----------
+    # 既定は 10 Hz の VLP-16（16 本、上下 ±15°、0.2° 刻みで 1 周 1800 点）
+    lidar_width: 1800                   # 水平の点の数
+    lidar_height: 16                    # 本数
+    lidar_vertical_fov_rad: 0.5235987901687622   # 上下の視野 30°
+    lidar_min_valid_range_m: 0.10000000149011612 # これより近い点は使わない [m]
+    use_non_equal_vertical_fov_lidar_params: false  # 上下の視野が非対称の LiDAR（下の 2 つを使う。既定 false）
+    max_angle_above_zero_elevation_rad: 0.2617993950843811  # 非対称のときの上側の角度
+    min_angle_below_zero_elevation_rad: 0.3490658402442932  # 非対称のときの下側の角度
+    # 点ごとの時刻で歪みを補正する。Gazebo の点群の time は全点 0.0 で、true だとスキャンの長さが 0 になり
+    # 「Check failed: maybe_scan_duration_ms.value() > Time(0)」で nvblox_node が落ちる（dev_log.md の 3）
+    use_lidar_motion_compensation: true
+    pointcloud2_timestamps_are_relative: true   # 点ごとの時刻を header からの相対とみなす
+
+    # ---------- 地図 ----------
+    mapping_type: static_tsdf           # static_tsdf（TSDF）・static_occupancy（Log-odds の占有）・dynamic など
+    voxel_size: 0.05000000074505806     # ボクセルの大きさ [m]
+    esdf_mode: 2d                       # ESDF（距離の地図）を 2D の断面で作る
+    after_shutdown_map_save_path: ''    # 終了時に地図を保存する場所（空なら保存しない。既定 ''）
+
+    # ---------- 地図の消去（ロボットから離れた所を消す） ----------
+    map_clearing_frame_id: base_link            # 消去の中心
+    map_clearing_radius_m: 5.0                  # この半径より外の地図を消す [m]。0 以下で消去しない
+    clear_map_outside_radius_rate_hz: 1.0       # 消去の周期 [Hz]
+
+    # ---------- 周期 ----------
+    tick_period_ms: 10                  # 処理の刻み [ms]
+    integrate_lidar_rate_hz: 40.0       # 点群を積み上げる周期の上限 [Hz]
+    integrate_depth_rate_hz: 40.0       # 深度画像
+    integrate_color_rate_hz: 5.0        # カラー画像
+    # TSDF の減衰 [Hz]。static_tsdf でも動き、LiDAR では見えなくなった所が約 30 秒で消える（0 で止まる）
+    decay_tsdf_rate_hz: 5.0
+    decay_dynamic_occupancy_rate_hz: 10.0       # 動的な占有の減衰
+    update_mesh_rate_hz: 5.0            # メッシュの更新 [Hz]
+    update_esdf_rate_hz: 5.0            # ESDF の更新 [Hz]
+    publish_layer_rate_hz: 10.0         # 層の点群の配信 [Hz]
+    publish_debug_vis_rate_hz: 2.0      # デバッグ表示の配信 [Hz]
+    print_statistics_on_console_period_ms: 10000   # 統計をログに出す周期 [ms]
+
+    # ---------- ESDF・距離の地図 ----------
+    esdf_and_gradients_unobserved_value: -1000.0   # 未観測の ESDF の値
+    distance_map_unknown_value_optimistic: 1000.0  # 楽観的な距離の地図の未知の値
+    distance_map_unknown_value_pessimistic: -1000.0  # 悲観的な距離の地図の未知の値
+    output_pessimistic_distance_map: true          # 悲観的な距離の地図も出す
+    publish_esdf_distance_slice: true              # ESDF の断面を出す
+
+    # ---------- 表示・配信 ----------
+    esdf_slice_bounds_visualization_attachment_frame_id: base_link            # ESDF の断面の枠の中心
+    esdf_slice_bounds_visualization_side_length: 10.0                         # 同じく一辺 [m]
+    workspace_height_bounds_visualization_attachment_frame_id: base_link      # 作業範囲の高さの枠の中心
+    workspace_height_bounds_visualization_side_length: 10.0                   # 同じく一辺 [m]
+    ground_plane_visualization_attachment_frame_id: base_link                 # 地面の平面の表示の中心
+    ground_plane_visualization_side_length: 10.0                              # 同じく一辺 [m]
+    layer_streamer_bandwidth_limit_mbps: 30.0      # 層の配信の帯域の上限 [Mbps]
+    # map の z がこれより上のボクセル・メッシュを配信しない [m]。負で無効
+    layer_visualization_exclusion_height_m: 2.0
+    # ロボットからこれより遠いボクセル・メッシュを配信しない [m]。負で無効
+    layer_visualization_exclusion_radius_m: 5.0
+    layer_visualization_min_tsdf_weight: 0.10000000149011612   # 層の表示に使う TSDF の重みの下限
+    layer_visualization_undo_gamma_correction: false           # 色のガンマ補正を戻す
+    max_back_projection_distance: 5.0              # 深度の逆投影の表示の距離の上限 [m]
+    back_projection_subsampling: 1                 # 同じく間引き
+
+    # ---------- その他 ----------
+    cuda_stream_type: 1                 # CUDA のストリームの種類
+    start_type_description_service: true          # 型の説明のサービスを出す（Jazzy の rclcpp の項目。既定 true）
+    print_delays_to_console: false      # 遅れをログに出す
+    print_queue_drops_to_console: false # 入力の取りこぼしをログに出す
+    print_rates_to_console: false       # 周期をログに出す
+    # 処理時間を print_statistics_on_console_period_ms ごとにログに出す。
+    # 起動からの集計はサービス ~/save_timings（nvblox_msgs/srv/FilePath）でファイルにも書ける
+    print_timings_to_console: false
+
+    # ---------- 複数の地図の組み合わせ（multi_mapper） ----------
+    multi_mapper:
+      connected_mask_component_size_threshold: 2000   # 小さい連結成分とみなす大きさ
+      remove_small_connected_components: true         # 小さい連結成分を除く
+      experimental_use_ground_plane_estimation: false # 地面の平面を推定する（実験的。既定 false）
+      ground_points_candidates_min_z_m: -0.10000000149011612   # 地面の候補の高さの下限 [m]
+      ground_points_candidates_max_z_m: 0.15000000596046448    # 同じく上限 [m]
+      num_ransac_iterations: 1000                     # 地面の平面の RANSAC の回数
+      ransac_distance_threshold_m: 0.20000000298023224         # RANSAC のインライアの距離 [m]
+
+    # ---------- 静的な地図（static_mapper。mapping_type: static_tsdf・static_occupancy で使う） ----------
+    static_mapper:
+      # 深度の前処理と積み上げ
+      do_depth_preprocessing: false
+      depth_preprocessing_num_dilations: 4
+      projective_integrator_max_integration_distance_m: 7.0          # 深度画像を積み上げる距離の上限 [m]
+      lidar_projective_integrator_max_integration_distance_m: 10.0   # 点群を積み上げる距離の上限 [m]
+      projective_integrator_max_weight: 5.0           # TSDF の重みの上限
+      projective_integrator_truncation_distance_vox: 4.0             # 打ち切りの距離 [ボクセル]
+      projective_integrator_weighting_mode: kInverseSquareWeight     # 重みの付け方
+      projective_tsdf_integrator_invalid_depth_decay_factor: -1.0    # 無効な深度の所の減衰（負なら減衰しない。既定 -1.0）
+      raycast_subsampling_factor: 4                   # 光線の間引き
+      # 占有
+      check_neighborhood: true
+      initialize_to_high_confidence_freespace: false
+      occupancy_decay_to_free: false
+      free_region_occupancy_probability: 0.30000001192092896
+      free_region_decay_probability: 0.550000011920929
+      occupied_region_occupancy_probability: 0.699999988079071
+      occupied_region_decay_probability: 0.4000000059604645
+      occupied_region_half_width_m: 0.10000000149011612
+      unobserved_region_occupancy_probability: 0.5
+      max_tsdf_distance_for_occupancy_m: 0.15000000596046448
+      max_unobserved_to_keep_consecutive_occupancy_ms: 200
+      min_consecutive_occupancy_duration_for_reset_ms: 2000
+      min_duration_since_occupied_for_freespace_ms: 1000
+      # TSDF の減衰
+      tsdf_decay_factor: 0.949999988079071
+      tsdf_decayed_free_distance_vox: 4.0
+      tsdf_decayed_weight_threshold: 0.0010000000474974513
+      tsdf_set_free_distance_on_decayed: false
+      decay_integrator_deallocate_decayed_blocks: true
+      # ESDF
+      esdf_integrator_max_distance_m: 2.0
+      esdf_integrator_max_site_distance_vox: 1.0
+      esdf_integrator_min_weight: 9.999999747378752e-05
+      esdf_slice_height: 1.0
+      esdf_slice_min_height: 0.0
+      esdf_slice_max_height: 1.0
+      slice_height_above_plane_m: 0.0
+      slice_height_thickness_m: 0.10000000149011612
+      add_negative_truncation_band_sites: false
+      unobserved_esdf_policy: kIgnore
+      # メッシュ
+      mesh_integrator_min_weight: 9.999999747378752e-05
+      mesh_integrator_weld_vertices: true
+      # 作業範囲
+      workspace_bounds_type: kUnbounded
+      workspace_bounds_min_height_m: 0.0
+      workspace_bounds_max_height_m: 1.0
+      workspace_bounds_min_corner_x_m: 0.0
+      workspace_bounds_min_corner_y_m: 2.0
+      workspace_bounds_max_corner_x_m: 0.0
+      workspace_bounds_max_corner_y_m: 2.0
+
+    # ---------- 動的な地図（dynamic_mapper。mapping_type: dynamic で使う。既定は static_mapper と同じ） ----------
+    dynamic_mapper:
+      # 深度の前処理と積み上げ
+      do_depth_preprocessing: false
+      depth_preprocessing_num_dilations: 4
+      projective_integrator_max_integration_distance_m: 7.0          # 深度画像を積み上げる距離の上限 [m]
+      lidar_projective_integrator_max_integration_distance_m: 10.0   # 点群を積み上げる距離の上限 [m]
+      projective_integrator_max_weight: 5.0           # TSDF の重みの上限
+      projective_integrator_truncation_distance_vox: 4.0             # 打ち切りの距離 [ボクセル]
+      projective_integrator_weighting_mode: kInverseSquareWeight     # 重みの付け方
+      projective_tsdf_integrator_invalid_depth_decay_factor: -1.0    # 無効な深度の所の減衰（負なら減衰しない。既定 -1.0）
+      raycast_subsampling_factor: 4                   # 光線の間引き
+      # 占有
+      check_neighborhood: true
+      initialize_to_high_confidence_freespace: false
+      occupancy_decay_to_free: false
+      free_region_occupancy_probability: 0.30000001192092896
+      free_region_decay_probability: 0.550000011920929
+      occupied_region_occupancy_probability: 0.699999988079071
+      occupied_region_decay_probability: 0.4000000059604645
+      occupied_region_half_width_m: 0.10000000149011612
+      unobserved_region_occupancy_probability: 0.5
+      max_tsdf_distance_for_occupancy_m: 0.15000000596046448
+      max_unobserved_to_keep_consecutive_occupancy_ms: 200
+      min_consecutive_occupancy_duration_for_reset_ms: 2000
+      min_duration_since_occupied_for_freespace_ms: 1000
+      # TSDF の減衰
+      tsdf_decay_factor: 0.949999988079071
+      tsdf_decayed_free_distance_vox: 4.0
+      tsdf_decayed_weight_threshold: 0.0010000000474974513
+      tsdf_set_free_distance_on_decayed: false
+      decay_integrator_deallocate_decayed_blocks: true
+      # ESDF
+      esdf_integrator_max_distance_m: 2.0
+      esdf_integrator_max_site_distance_vox: 1.0
+      esdf_integrator_min_weight: 9.999999747378752e-05
+      esdf_slice_height: 1.0
+      esdf_slice_min_height: 0.0
+      esdf_slice_max_height: 1.0
+      slice_height_above_plane_m: 0.0
+      slice_height_thickness_m: 0.10000000149011612
+      add_negative_truncation_band_sites: false
+      unobserved_esdf_policy: kIgnore
+      # メッシュ
+      mesh_integrator_min_weight: 9.999999747378752e-05
+      mesh_integrator_weld_vertices: true
+      # 作業範囲
+      workspace_bounds_type: kUnbounded
+      workspace_bounds_min_height_m: 0.0
+      workspace_bounds_max_height_m: 1.0
+      workspace_bounds_min_corner_x_m: 0.0
+      workspace_bounds_min_corner_y_m: 2.0
+      workspace_bounds_max_corner_x_m: 0.0
+      workspace_bounds_max_corner_y_m: 2.0
+
+
+rviz2:
+  ros__parameters:
+    use_sim_time: false                 # /clock の時刻に従う（sites/ の use_sim_time が rviz2 にも渡る）

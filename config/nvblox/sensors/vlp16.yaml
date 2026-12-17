@@ -1,0 +1,15 @@
+# センサ vlp16：実機の Velodyne VLP-16（20 Hz）。yc_bag・bldg10_bag の bag はこれ。
+# 16 本、上下 ±15°。20 Hz では水平 0.4° 刻みで 1 周 900 点（dev_log.md の 13）。
+
+# launch と nvblox_record.sh だけが読む節（この名前のノードは無いので nvblox_node・rviz2 には効かない）
+nvblox_launch:
+  ros__parameters:
+    remappings: ['pointcloud:=/velodyne_points']   # nvblox_node の購読の付け替え（付け替える前の名前:=トピック）
+
+/**:
+  ros__parameters:
+    use_lidar: true
+    lidar_width: 900                               # 水平の点の数（既定 1800 は 10 Hz 向け）
+    lidar_height: 16                               # 本数（既定 16）
+    lidar_vertical_fov_rad: 0.5235987901687622     # 上下の視野 30°（既定 0.5236）
+    lidar_min_valid_range_m: 0.10000000149011612   # これより近い点は使わない [m]（既定 0.1）

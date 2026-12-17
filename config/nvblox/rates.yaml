@@ -1,0 +1,8 @@
+# 周期（nvblox_node）。どれも既定のままで、変えるときの候補として書いておく（周期と配信は dev_log.md の 23・25）。
+# TSDF の減衰の周期（decay_tsdf_rate_hz）は地図が消えるかどうかなので mode.yaml にある。
+
+/**:
+  ros__parameters:
+    integrate_lidar_rate_hz: 40.0   # 点群を積み上げる周期の上限 [Hz]（既定 40.0。bag は約 20 Hz）
+    update_esdf_rate_hz: 5.0        # ESDF の更新と断面の配信 [Hz]（既定 5.0）
+    publish_layer_rate_hz: 10.0     # メッシュ・TSDF の層の配信 [Hz]（既定 10.0）

@@ -1,0 +1,32 @@
+# 場所 bldg10_bag：10 号館の通路 1 周の rosbag（実験データ/10号館通路1周/rosbag2_2026_12_01-14_50_53）から TSDF と ESDF を作る（dev_log.md の 14）。
+# bag の中身：/velodyne_points（frame velodyne、16 × 912 点、約 20 Hz、5,814 個）、/tf（map -> base_link）、/tf_static（base_link -> velodyne は z +1.2 m、base_link -> imu_link）、/current_pose。長さ 4 分 53 秒。
+# map での base_link の z は 12.43〜12.53 m（中央値 12.47 m）。床は z ≈ 12.24 m。
+# 起動：nvblox_bag_env → nvblox_record bldg10_bag <bag>（Log-odds は mapping_type:=static_occupancy を足す）
+
+# launch と nvblox_record.sh だけが読む節（この名前のノードは無いので nvblox_node・rviz2 には効かない）
+nvblox_launch:
+  ros__parameters:
+    sensors: [vlp16]          # 重ねる sensors/<名前>.yaml（引数 sensors:= で変えられる）
+    rviz_view: map            # RViz の視点：この bag には base_footprint が無いので、map に固定して通路 1 周（x 0〜91 m・y 15〜48 m）全体を斜め上から見る
+    rviz_map_view:            # rviz_view: map のときの視点
+      focal_point: [45.0, 31.0, 12.4]
+      distance: 95.0
+      pitch: 1.2
+      yaw: 4.71238898038469
+    rviz_mesh: false          # メッシュを作らない（ユーザー指示。dev_log.md の 16）。nvblox_node はメッシュの購読者がいるときだけメッシュを作る
+
+# nvblox_node と rviz2 の両方に渡す
+/**:
+  ros__parameters:
+    use_sim_time: true        # bag の /clock（ros2 bag play --clock）に従う（既定 false）
+    # ロボットのフレーム（既定と同じ base_link。TF は map -> base_link -> velodyne）。地図の消去の中心、表示の枠の中心
+    map_clearing_frame_id: base_link
+    esdf_slice_bounds_visualization_attachment_frame_id: base_link
+    workspace_height_bounds_visualization_attachment_frame_id: base_link
+    ground_plane_visualization_attachment_frame_id: base_link
+    static_mapper:
+      # 2D の ESDF を作る高さ（map の絶対の z）。床は z ≈ 12.24 m（最初の 60 s のメッシュの頂点の高さの山）。
+      # 既定の 0〜1 m では何も入らないので、床の 0.2〜1.0 m 上にする（床そのものを障害物にしない）
+      esdf_slice_height: 12.44       # 断面を出す高さ（表示だけ。床の 0.2 m 上）（既定 1.0）
+      esdf_slice_min_height: 12.44   # 床 + 0.2 m（既定 0.0）
+      esdf_slice_max_height: 13.24   # 床 + 1.0 m（既定 1.0）

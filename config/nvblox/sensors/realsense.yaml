@@ -1,0 +1,20 @@
+# センサ realsense：RGBD カメラ 1 台（Intel RealSense の雛形）。**まだ使っていない・試していない。**
+# 設定の値は NVIDIA の例（nvblox_examples_bringup の specializations/nvblox_realsense.yaml と perception/nvblox.launch.py）にならった。
+# トピックは realsense2_camera の既定の名前（/camera/camera/…）として書いた。使う前に ros2 topic list で確かめて直す。
+# LiDAR と一緒に使うときは sensors:=vlp16,realsense のように並べる（input_qos は全部の入力に効く）。
+
+# launch と nvblox_record.sh だけが読む節（この名前のノードは無いので nvblox_node・rviz2 には効かない）
+nvblox_launch:
+  ros__parameters:
+    remappings: [
+      'camera_0/depth/image:=/camera/camera/depth/image_rect_raw',
+      'camera_0/depth/camera_info:=/camera/camera/depth/camera_info',
+      'camera_0/color/image:=/camera/camera/color/image_raw',
+      'camera_0/color/camera_info:=/camera/camera/color/camera_info']
+
+/**:
+  ros__parameters:
+    use_depth: true
+    use_color: true       # メッシュと色の層に色を付ける（地図の形には使わない）
+    num_cameras: 1        # camera_0 だけを購読する（既定 1。最大 4）
+    input_qos: SENSOR_DATA  # NVIDIA の例と同じ（既定 SYSTEM_DEFAULT）

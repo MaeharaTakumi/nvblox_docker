@@ -3,29 +3,36 @@ alias reload='exec $SHELL -l'
 
 #=========================nvblox=============================
 # 設定（launch・param・rviz）の場所。ホストの Docker/nvblox/config を割り当てたもの
+# 設定の yaml は config/nvblox/（mode・rates・mapper・publish・sensor と sensors/<センサ>・sites/<場所>）。重ね方と引数は config/nvblox_config.py の先頭
 NVBLOX_CONFIG=/root/nvblox/config
 
-# 環境（config/param/<env>/params.yaml）があるか確かめる。入力：環境の名前。出力：無ければエラーを表示して 1
-nvblox_env_check() {
-  if [ ! -f "${NVBLOX_CONFIG}/param/$1/params.yaml" ]; then
-    echo "Error: no environment \"$1\". Available: $(cd "${NVBLOX_CONFIG}/param" && ls -d */ | tr -d / | tr '\n' ' ')"
+# 場所（config/nvblox/sites/<場所>.yaml）があるか確かめる。入力：場所の名前。出力：無ければエラーを表示して 1
+nvblox_site_check() {
+  if [ ! -f "${NVBLOX_CONFIG}/nvblox/sites/$1.yaml" ]; then
+    echo "Error: no site \"$1\". Available: $(python3 "${NVBLOX_CONFIG}/nvblox_config.py" sites | tr '\n' ' ')"
     return 1
   fi
 }
 
-# nvblox で地図を作って表示する（nvblox_node と rviz2）。nvblox [env（既定 gazebo）] [rviz（true（既定）|false）]
+# nvblox で地図を作って表示する（nvblox_node と rviz2）。nvblox [場所（既定 gazebo）] [rviz（true（既定）|false）] [引数 …]
+#   例：nvblox bldg10_bag
+#   例：nvblox bldg10_bag false mapping_type:=static_occupancy voxel_size:=0.1   （引数は nvblox_config.py の先頭）
 nvblox() {
-  local env=${1:-gazebo}
-  nvblox_env_check "$env" || return 1
-  ros2 launch "${NVBLOX_CONFIG}/nvblox.launch.py" env:="$env" rviz:="${2:-true}"
+  local site=${1:-gazebo}
+  nvblox_site_check "$site" || return 1
+  shift $(( $# < 1 ? $# : 1 ))
+  local rviz=true
+  case "${1:-}" in true|false) rviz=$1; shift ;; esac
+  ros2 launch "${NVBLOX_CONFIG}/nvblox.launch.py" site:="$site" rviz:="$rviz" "$@"
 }
 
-# params変更：環境の params.yaml（nvblox_node・rviz2 の節）を開く。nvblox_params [env（既定 gazebo）]
+# params変更：設定の yaml（共通のものと場所の yaml）を開く。nvblox_params [場所（既定 gazebo）]
 # ホストの config/ と同じファイルなので、保存して nvblox を起動し直せば反映される（ビルドは要らない）
 nvblox_params() {
-  local env=${1:-gazebo}
-  nvblox_env_check "$env" || return 1
-  code "${NVBLOX_CONFIG}/param/${env}/params.yaml"
+  local site=${1:-gazebo}
+  nvblox_site_check "$site" || return 1
+  local d="${NVBLOX_CONFIG}/nvblox"
+  code "$d/mode.yaml" "$d/rates.yaml" "$d/mapper.yaml" "$d/publish.yaml" "$d/sensor.yaml" "$d/sites/${site}.yaml"
 }
 
 #=========================rosbag から地図を作る=============================
@@ -33,11 +40,11 @@ nvblox_params() {
 # 点群が UDP の受信バッファから溢れないよう、共有メモリも使う設定（fastdds_localhost_shm.xml）にする。
 # 使い方（端末ごとに）：
 #   1. nvblox_bag_env               … この端末を domain 10・SHM にする
-#   2. nvblox yc_bag_vox01          … nvblox_node と rviz2（params は config/param/<env>/params.yaml）
+#   2. nvblox yc_bag                … nvblox_node と rviz2（設定は config/nvblox/。ボクセル 0.1 m なら nvblox yc_bag true voxel_size:=0.1）
 #   3. nvblox_mesh_rec <名前>        … メッシュを /root/nvblox/maps/<名前>.ply に記録（Ctrl+C で書いて終わる。5 分ごとにも書く）
 #   4. ros2 bag play /root/data/<bag のフォルダ> --clock 100
 #   5. nvblox_save_map <名前>       … TSDF・ESDF などの層を /root/nvblox/maps/<名前>.nvblx に保存（メッシュは入らない）
-# 保存した地図を見るには：nvblox <env> → nvblox_load_map <名前> → ros2 bag play <bag> --clock 100 --topics /tf /tf_static（時刻と TF だけ流す）
+# 保存した地図を見るには：nvblox <場所> → nvblox_load_map <名前> → ros2 bag play <bag> --clock 100 --topics /tf /tf_static（時刻と TF だけ流す）
 # nvblox_node の ~/save_ply は大きな地図で GPU のメモリが足りず落ちるので使わない。
 nvblox_bag_env() {
   export ROS_DOMAIN_ID=${1:-10}
@@ -64,8 +71,8 @@ nvblox_load_map() {
   ros2 service call /nvblox_node/load_map nvblox_msgs/srv/FilePath "{file_path: /root/nvblox/maps/$1.nvblx}"
 }
 
-# bag を再生して地図を作り、/root/nvblox/maps/runs/<年_月日_時分>/ に地図（map.nvblx）・計算時間（CSV・集計）・設定（params.yaml）を保存する。
-# nvblox_record <env> <bag のフォルダ> [倍速（既定 1.0）] [rviz（true|false）]。先に nvblox_bag_env をしておく。中身は tools/nvblox_record.sh の先頭
+# bag を再生して地図を作り、/root/nvblox/maps/runs/<年_月日_時分>/ に地図（map.nvblx）・計算時間（CSV・集計）・設定（params.yaml など）を保存する。
+# nvblox_record <場所> <bag のフォルダ> [倍速（既定 1.0）] [rviz（true|false）] [引数 …]。先に nvblox_bag_env をしておく。中身は tools/nvblox_record.sh の先頭
 nvblox_record() {
   bash /root/nvblox/tools/nvblox_record.sh "$@"
 }

@@ -1,0 +1,21 @@
+# センサ jt128_gazebo：Gazebo の Hesai JT128（Docker/Gazebo_JT128 の jt128_description/models/jt128/model.sdf）。**nvblox ではまだ試していない。**
+# 128 本、仰角 -4.4°〜+90.5°（上下が非対称）、水平 360° を 900 点、20 Hz（jt128_gazebo/config/jt128.yaml）。
+# 点群は jt128_bridge.yaml で /jt128_points（実機のドライバは /jt128/points。Docker/JT128/config/hesai.yaml）。
+# 値は bag の点群から nvblox_ros の scripts/calculate_lidar_params.py でも確かめられる。
+
+# launch と nvblox_record.sh だけが読む節（この名前のノードは無いので nvblox_node・rviz2 には効かない）
+nvblox_launch:
+  ros__parameters:
+    remappings: ['pointcloud:=/jt128_points']      # nvblox_node の購読の付け替え（付け替える前の名前:=トピック）
+
+/**:
+  ros__parameters:
+    use_lidar: true
+    lidar_width: 900                               # 水平の点の数（model.sdf の horizontal samples）
+    lidar_height: 128                              # 本数（model.sdf の vertical samples）
+    lidar_min_valid_range_m: 0.05                  # これより近い点は使わない [m]（model.sdf の range min）
+    use_non_equal_vertical_fov_lidar_params: true  # 上下が非対称なので下の 2 つを使う（既定 false）
+    # 角度はどちらも正の数で書く（nvblox の公開ソース lidar.h の説明。lidar_impl.h は負の数を渡しても符号を反転して使う。配布の 4.6 と同じかは未確認）
+    min_angle_below_zero_elevation_rad: 0.0767944870877505   # 水平より下の一番下の本 4.4°（model.sdf の vertical min_angle -0.0768）
+    # 一番上の本 90.5°（model.sdf の vertical max_angle）。90° を超える分は lidar_impl.h に確かめの処理が無く、そのまま使われる（試していない）
+    max_angle_above_zero_elevation_rad: 1.579522973054868

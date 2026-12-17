@@ -1,0 +1,16 @@
+# 地図の作り方（nvblox_node）。重ねる順と使い方は ../nvblox_config.py の先頭。
+# 書いていない項目は nvblox_ros 4.6.0 の既定のまま（全項目と既定は defaults_4.6.0.yaml）。ここには、よく変える値と、既定から変えた値だけを書く。
+
+/**:
+  ros__parameters:
+    # ---------- よく変える（引数 mapping_type:=・voxel_size:= でも変えられる） ----------
+    mapping_type: static_tsdf     # static_tsdf（TSDF）・static_occupancy（Log-odds の占有）・dynamic など（既定 static_tsdf）
+    voxel_size: 0.05              # ボクセルの大きさ [m]（既定 0.05）
+    esdf_mode: 2d                 # ESDF（距離の地図）を 2D の断面で作る（既定 2d）
+
+    # ---------- 既定から変えた ----------
+    global_frame: map             # 地図の基準（既定 odom）。Gazebo・bag とも TF は map から
+    map_clearing_radius_m: -1.0   # 0 以下で消去しない（既定 5.0 だとロボットから 5 m より外の地図が消える）
+    # TSDF の減衰（既定 5.0）。static_tsdf でも動き、LiDAR では見えなくなった所が約 30 秒で消えるので 0 で止める
+    # （static_mapper.tsdf_decay_factor を 1.0 にすると nvblox_node が「value < 1.0」で落ちるので使えない）
+    decay_tsdf_rate_hz: 0.0

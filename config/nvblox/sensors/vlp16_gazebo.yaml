@@ -1,0 +1,15 @@
+# センサ vlp16_gazebo：Gazebo の VLP-16（velodyne_description の VLP-16.urdf.xacro と wheelchair_2.xacro）。
+# 16 本（lasers）、上下 ±15°、水平 360° を 440 点（samples="440"）、10 Hz、organize_cloud false。
+
+# launch と nvblox_record.sh だけが読む節（この名前のノードは無いので nvblox_node・rviz2 には効かない）
+nvblox_launch:
+  ros__parameters:
+    remappings: ['pointcloud:=/velodyne_points']   # nvblox_node の購読の付け替え（付け替える前の名前:=トピック）
+
+/**:
+  ros__parameters:
+    use_lidar: true
+    lidar_width: 440                               # 水平の点の数。Gazebo の samples に合わせる（既定 1800 は 10 Hz の実機の VLP-16 向け）
+    lidar_height: 16                               # 本数（既定 16）
+    lidar_vertical_fov_rad: 0.5235987901687622     # 上下の視野 30°（既定 0.5236）
+    lidar_min_valid_range_m: 0.10000000149011612   # これより近い点は使わない [m]（既定 0.1）

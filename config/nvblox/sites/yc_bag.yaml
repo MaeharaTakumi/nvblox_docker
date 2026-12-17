@@ -1,0 +1,20 @@
+# 場所 yc_bag：実機の rosbag YC3_6_outside_20261112_tf を再生して地図を作る（dev_log.md の 9）。
+# bag の中身：/velodyne_points（frame velodyne、16 × 912 点（1 周より少し多い約 362°）、約 20 Hz、点ごとの time は -0.049〜0.001 s）、/tf（map -> velodyne だけ）、/current_pose。
+# 起動：nvblox_bag_env → nvblox yc_bag → ros2 bag play <bag> --clock 100（nvblox_record yc_bag <bag> でも）
+
+# launch と nvblox_record.sh だけが読む節（この名前のノードは無いので nvblox_node・rviz2 には効かない）
+nvblox_launch:
+  ros__parameters:
+    sensors: [vlp16]          # 重ねる sensors/<名前>.yaml（引数 sensors:= で変えられる）
+    rviz_view: robot          # RViz の視点：robot は map_clearing_frame_id に付いて動く、map は rviz_map_view で map に固定（引数 view:=）
+    rviz_mesh: true           # RViz でメッシュを表示する（購読するとメッシュが作られる。引数 mesh:=）
+
+# nvblox_node と rviz2 の両方に渡す
+/**:
+  ros__parameters:
+    use_sim_time: true        # bag の /clock（ros2 bag play --clock）に従う（既定 false）
+    # ロボットのフレーム（既定 base_link）。この bag の TF は map -> velodyne だけ。地図の消去の中心、表示の枠の中心、RViz の視点の中心
+    map_clearing_frame_id: velodyne
+    esdf_slice_bounds_visualization_attachment_frame_id: velodyne
+    workspace_height_bounds_visualization_attachment_frame_id: velodyne
+    ground_plane_visualization_attachment_frame_id: velodyne

@@ -1,3 +1,6 @@
+# RViz の設定の元（場所ごとの写しは作らない）。nvblox.launch.py・nvblox_record.sh が起動ごとに nvblox_config.py で
+# Fixed Frame（global_frame）・視点（sites/ の rviz_view・rviz_map_view、引数 view:=）・メッシュの表示（rviz_mesh、mesh:=）・
+# TSDF のボクセルの表示（static_occupancy では切る）を変えた写しを作って使う。表示を変えて残すときはこのファイルを直す。
 Panels:
   - Class: rviz_common/Displays
     Help Height: 0

@@ -1,0 +1,11 @@
+# 表示・配信・ログ（nvblox_node）。ここには既定から変えた値だけを書く。
+
+/**:
+  ros__parameters:
+    # map の z がこれより上のボクセル・メッシュを配信しない。負で無効（既定 2.0。Gazebo・bldg10 の床は z ≈ 12 m で全部消える。dev_log.md の 3）
+    layer_visualization_exclusion_height_m: -1.0
+    # ロボットからこれより遠いボクセル・メッシュを配信しない。負で無効（既定 5.0 では 5 m より外が出ない。dev_log.md の 3）
+    layer_visualization_exclusion_radius_m: -1.0
+    # 処理時間を print_statistics_on_console_period_ms（既定 10 s）ごとにログに出す（既定 false）。
+    # 起動からの集計はサービス ~/save_timings（nvblox_msgs/srv/FilePath）でファイルにも書ける
+    print_timings_to_console: true

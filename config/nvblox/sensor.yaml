@@ -1,0 +1,17 @@
+# センサの共通の設定（nvblox_node）。入力はすべて切っておき、sensors/<名前>.yaml が使う入力だけを入れる。
+# 使うセンサは sites/<場所>.yaml の sensors か引数 sensors:=vlp16,realsense で選び、その順に重ねる。
+#
+# nvblox_node 4.6 が受けられる入力（nvblox_ros のヘッダ nvblox_node.hpp・node_params.hpp で確認）：
+#   LiDAR   ：購読 pointcloud が 1 つだけ。LiDAR の形（lidar_width・lidar_height・視野）も 1 組だけなので、違う型の LiDAR を 2 本は使えない。
+#   深度・色：camera_0〜3/depth/image・camera_info、camera_0〜3/color/image・camera_info（最大 4 台。num_cameras 台を購読する）。
+#   LiDAR とカメラは一緒に使える。カメラを 2 台以上使うときは、camera_0・camera_1 … を割り当てた 1 つのファイルにする
+#   （2 つのファイルが同じ camera_0 を付け替えると nvblox_config.py がエラーにする）。
+
+/**:
+  ros__parameters:
+    use_lidar: false      # 既定 true。sensors/ の LiDAR のファイルが true にする
+    use_depth: false      # 既定 true。sensors/ のカメラのファイルが true にする
+    use_color: false      # 既定 true。同上
+    # 点ごとの時刻で歪みを補正する（既定 true）。Gazebo の点群の time は全点 0.0 で、true だと nvblox_node が落ちる（dev_log.md の 3）。
+    # 実機の bag もこれまで false で作ってきた（true で使えるかは未確認）
+    use_lidar_motion_compensation: false

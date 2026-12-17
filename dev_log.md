@@ -441,3 +441,42 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
 - 伝播（e.cu:1558-1589）：ブロック（8×8×8）の中で x・y・z の各軸に前後 2 回の掃引（e.cu:621-679）→ ブロックの面を越えて隣に渡す（e.cu:681-718）→ 変わったブロックだけでまた掃引、を変化が無くなるまで。値はボクセル単位の二乗距離と最寄りのサイトへの向き。上限 `esdf_integrator_max_distance_m` 2 m。
 - 出力（esdf_slicer.cu:60-68）：$\text{距離} = s\sqrt{D}$（$s$ はボクセルの大きさ）、内側なら負。TSDF では内側でもサイトでない（$d < -0.05$ m）ボクセルが負になる。占有では内側はすべてサイト（0）なので負は出ない（項目 23 の 12 % と 0 %）。
 - 未観測（`unobserved_esdf_policy: kIgnore`）は ESDF でも未観測のまま（e.cu:518-524）。
+
+## 2026-12-17
+
+### 27. 設定の yaml を分けて重ね、環境ごとの版と RViz の設定を 1 つにする（ユーザー指示）
+
+- 目的：環境ごとの params.yaml（各 164 項目、6 つ）と RViz の設定（4 つ）をやめ、共通の yaml に場所・センサの差分を重ねる。
+  比べると、6 つで違うのは 13 項目、全部で同じ 151 項目のうち 141 は nvblox の既定と同じだった。
+- 構成（`config/nvblox/`）。ROS 2 の `--params-file` をこの順に渡し、後のファイルが前の値を上書きする。書いていない項目は nvblox の既定。
+  - `mode.yaml`（mapping_type・voxel_size・esdf_mode・global_frame・map_clearing_radius_m・decay_tsdf_rate_hz）→ `rates.yaml`（周期 3）→ `mapper.yaml`（static_mapper の 4）
+    → `publish.yaml`（表示の除外 2・print_timings_to_console）→ `sensor.yaml`（入力をすべて切る・use_lidar_motion_compensation）
+    → `sensors/<センサ>.yaml`（vlp16_gazebo・vlp16・jt128_gazebo・realsense）→ `sites/<場所>.yaml`（gazebo・yc_bag・bldg10_bag）→ 引数（`-p`）。
+  - `defaults_4.6.0.yaml`：全 163 項目と既定（参照用。読み込まない）。
+  - 各ファイルの `nvblox_launch:` の節（センサのトピックの付け替え、場所のセンサ・RViz の視点・メッシュの表示）は `config/nvblox_config.py` だけが読む。
+    その名前のノードは無いので、rcl は読み込んでも nvblox_node・rviz2 には付けない。
+- `config/nvblox_config.py`：重ね方・付け替え・引数・RViz の設定を決める。`nvblox.launch.py` は import して、`tools/nvblox_record.sh` はコマンドとして使う（2 つの起動がずれない）。
+  - 引数：`mapping_type:=`・`voxel_size:=`（nvblox_node に渡す。型を合わせ、voxel_size:=1 も 1.0 にする）、`sensors:=`・`view:=robot|map`・`mesh:=true|false`。
+  - 2 つのセンサが同じトピック（例：camera_0）を付け替えるとエラーにする。
+- RViz：`rviz/nvblox.rviz` だけにし、起動ごとに Fixed Frame（global_frame）・視点（robot：map_clearing_frame_id に付いて動く、map：場所の視点で固定）・
+  メッシュの表示・TSDF のボクセルの表示（static_occupancy では tsdf_layer が無いので切る）を変えた写しを `/tmp/nvblox_rviz/<場所>.rviz`（記録では run の `nvblox.rviz`）に書いて使う。
+- 起動：`nvblox <場所> [true|false] [引数 …]`（launch は `site:=<場所>`）、`nvblox_record <場所> <bag> [倍速] [rviz] [引数 …]`。
+  記録の run には `params.yaml`（重ねた値。tools が mapping_type を読む）、`params_dump.yaml`（起動後の ros2 param dump。既定も入る）、`config/`（重ねた yaml の写し）、`nvblox.rviz` を残す。
+- 古い環境との対応（HEAD の 6 つの params.yaml と、新しい構成で重ねた値＋既定を全 163 項目で比べた。違いは pose_frame だけで、use_topic_transforms: false なので効かない）：
+
+  | 古い環境 | 新しい起動 |
+  |---|---|
+  | gazebo | `nvblox gazebo` |
+  | yc_bag | `nvblox yc_bag` |
+  | yc_bag_vox01 | `nvblox yc_bag true voxel_size:=0.1` |
+  | bldg10_bag | `nvblox bldg10_bag true voxel_size:=0.1` |
+  | bldg10_bag_tsdf_vox005 | `nvblox bldg10_bag` |
+  | bldg10_bag_occ_vox005 | `nvblox bldg10_bag true mapping_type:=static_occupancy` |
+
+- 確かめたこと（ホストの ROS 2 Jazzy。コンテナの nvblox_node ではまだ動かしていない）：
+  - 同じ名前のノード（rclpy、渡された値をすべて宣言）に `ros-args` を渡すと、rcl が全 yaml を読み、重ねた値と一致した。`nvblox_launch:` の値はノードに入らない。付け替えも効く。
+  - launch の `launch_nodes` が作るノードの設定、生成した RViz の設定（gazebo・bldg10_bag は古いものと同じ。yc_bag は視点の中心が base_footprint → velodyne。この bag に base_footprint は無い）。
+  - `nvblox_record.sh` を ros2・nsys をスタブにして空回しし、引数・run のファイル・間違った場所名や引数のエラーを確かめた。
+- JT128 の上下の角度：nvblox の公開ソース `nvblox/include/nvblox/sensors/lidar.h` は「正の数で書く」、`internal/impl/lidar_impl.h` は負を渡しても符号を反転して使う。
+  一番上 90.5° は 90° を超えるが、確かめの処理は無い（配布の 4.6 と同じかは未確認。試していない）。
+- 未コミットの変更があった `config/param/bldg10_bag_tsdf_vox005`・`config/param/yc_bag_vox01` は消さずに残した（どう扱うかはユーザーが決める）。
