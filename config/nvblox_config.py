@@ -3,13 +3,14 @@ nvblox.launch.py（import して使う）と tools/nvblox_record.sh（コマン�
 
 重ねる順（後のファイルの値が前の値を上書きする。ROS 2 の --params-file をこの順に並べて渡す）：
   mode.yaml → rates.yaml → mapper.yaml → publish.yaml → sensor.yaml
-  → sensors/<名前>.yaml（場所の sensors の順）→ sites/<場所>.yaml → 引数（mapping_type:=・voxel_size:=。最後に -p で渡す）
+  → sensors/<名前>.yaml（場所の sensors の順）→ sites/<場所>.yaml → 引数（mapping_type:=・voxel_size:=・map_clearing_radius_m:=。最後に -p で渡す）
 書いていない項目は nvblox_ros 4.6.0 の既定のまま（全項目と既定は nvblox/defaults_4.6.0.yaml。読み込まない）。
 各ファイルの nvblox_launch: の節は、ここだけが読む（その名前のノードは無いので、nvblox_node・rviz2 には効かない）。
 
 引数（launch では site:=<場所> と並べる。nvblox_record.sh では 5 番目から）：
   mapping_type:=static_occupancy   地図の種類（mode.yaml の値を上書き）
   voxel_size:=0.1                  ボクセルの大きさ [m]（mode.yaml の値を上書き）
+  map_clearing_radius_m:=10.0      地図の消去の半径 [m]（mode.yaml の値を上書き。tools/map_saver.py と組にする）
   sensors:=vlp16,realsense         重ねるセンサ（場所の sensors を置き換える）
   view:=robot|map                  RViz の視点（場所の rviz_view を置き換える）
   mesh:=true|false                 RViz でメッシュを表示するか（場所の rviz_mesh を置き換える）
@@ -39,7 +40,7 @@ RVIZ_TEMPLATE = os.path.join(CONFIG_DIR, 'rviz', 'nvblox.rviz')
 LAUNCH_SECTION = 'nvblox_launch'      # launch だけが読む節の名前
 NODE_NAME = 'nvblox_node'             # nvblox_node のノード名（配信は /nvblox_node/…）
 ALL_NODES = '/**'                     # どのノードにも効く節の名前
-NODE_OVERRIDES = {'mapping_type': str, 'voxel_size': float}   # 引数で nvblox_node に渡す項目と型（型を合わせないと nvblox_node が落ちる）
+NODE_OVERRIDES = {'mapping_type': str, 'voxel_size': float, 'map_clearing_radius_m': float}   # 引数で nvblox_node に渡す項目と型（型を合わせないと nvblox_node が落ちる）
 LAUNCH_OVERRIDES = ('sensors', 'view', 'mesh')                 # 引数で変える launch の項目
 OVERRIDE_KEYS = tuple(NODE_OVERRIDES) + LAUNCH_OVERRIDES
 VIEWS = ('robot', 'map')              # rviz_view の値
