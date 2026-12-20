@@ -3,9 +3,10 @@
 # 層を変えたら version を上げる（version の違うパッチと全体地図は合成しない）。
 # z は map の z の絶対値 [m]。ボクセル（0.05 m）の境目に合わせると、層の境目のボクセルが両方の層に入らない
 # （範囲に少しでも掛かるボクセルを使う。nvblox の 2D の ESDF と同じ）。10 号館 4 階の床は z ≈ 12.24。
-version: 1
+version: 2                # 1：12.5–13.0–13.5 の 2 層 → 2：0.3 m 刻みの 3 層
 frame: map
 resolution: 0.05          # 2D のマスの大きさ [m]（nvblox の voxel_size と同じ）
-layers:
-  - {id: 0, z_min: 12.5, z_max: 13.0}
-  - {id: 1, z_min: 13.0, z_max: 13.5}
+layers:                   # 1 層 0.3 m = ボクセル 6 個
+  - {id: 0, z_min: 12.5, z_max: 12.8}
+  - {id: 1, z_min: 12.8, z_max: 13.1}
+  - {id: 2, z_min: 13.1, z_max: 13.4}
