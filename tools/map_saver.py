@@ -12,7 +12,8 @@ distance_m 離れる前に折り返すと、端を見た位置から離れてか
 出力（save_dir/<起動した実時間>/）：
   map_<番号>.nvblx       … ~/save_map の地図（範囲は切らない。メモリにある地図すべて）
   map_<番号>_info.yaml   … 保存の情報：きっかけ・保存を頼んだ ROS の時刻・実時間・ロボットの位置・前回からの距離と時間・保存にかかった時間
-  map_<番号>_z…          … nvblx_occupancy_to_2d.py の 2D の地図（z の範囲ごと。yaml に保存の情報を写す）
+  map_<番号>_z…/         … nvblx_occupancy_to_2d.py の 2D の地図（z の範囲ごとのフォルダに map_server の png と yaml。yaml に保存の情報を写す）
+  map_<番号>_z….npz・_check.png … 同じく 2D の正確な値と確認用の画像
   saves.csv              … 保存ごとに 1 行
 """
 import os

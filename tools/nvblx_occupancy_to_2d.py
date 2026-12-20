@@ -9,11 +9,13 @@
     log-odds の最大（確率の最大と同じ）
   - 観測の数：同じくその列の観測のあるボクセルの数（0 なら観測なし）
   nvblox の占有のボクセルは log-odds だけを持つので、観測した後に確率がちょうど 0.5 に戻ったボクセルは観測なしと区別できない。
-出力（<地図> と同じ場所に、z の範囲ごとに <地図>_z<z_min>_<z_max>.*）：
-  .npz  … max_log_odds（float32。観測なしは NaN）、observed_count（uint8）、resolution、origin、z_min、z_max、n_layers（範囲に掛かるボクセルの段の数）
-  .pgm  … map_server の raw の形：画素 = 確率の最大 [%]（0〜100）、観測なしは 255（raw では 0〜100 の外は未知）
-  .yaml … map_server の yaml（mode: raw）。<地図>_info.yaml（map_saver.py が書く保存の時刻など）があれば save: に写す
-  _check.png … 確認用。左：確率の最大（白 = 空き、黒 = 占有）、右：観測の数。観測なしはどちらも UNKNOWN_RGB
+出力（<地図> と同じ場所に、z の範囲ごとに <名前> = <地図>_z<z_min>_<z_max>）：
+  <名前>/<名前>.png  … map_server の raw の形（8 bit の灰色、可逆圧縮）：画素 = 確率の最大 [%]（0〜100）、観測なしは 255
+                       （raw では 0〜100 の外は未知）
+  <名前>/<名前>.yaml … map_server の yaml（mode: raw）。<地図>_info.yaml（map_saver.py が書く保存の時刻など）があれば save: に写す
+                       （png と yaml の組はそのまま map_server に渡せるよう、組ごとにフォルダに入れる）
+  <名前>.npz  … max_log_odds（float32。観測なしは NaN）、observed_count（uint8）、resolution、origin、z_min、z_max、n_layers（範囲に掛かるボクセルの段の数）
+  <名前>_check.png … 確認用。左：確率の最大（白 = 空き、黒 = 占有）、右：観測の数。観測なしはどちらも UNKNOWN_RGB
 画像の行 0 は +y の端（map_server と同じ）。原点は地図のブロックを囲む矩形の (x, y) の最小の角。
 """
 import os
@@ -41,10 +43,12 @@ RANGE_SUFFIX = '_z{:.2f}_{:.2f}'           # z の範囲ごとの名前の後ろ
 INFO_SUFFIX = '_info.yaml'                 # map_saver.py が書く保存の情報
 CHECK_SUFFIX = '_check.png'
 PERCENT = 100.0                            # 確率 → 百分率（map_server の raw の値）
-UNKNOWN_PIXEL = 255                        # pgm の観測なしの値
-PGM_NEGATE = 0                             # map_server の yaml の項目（raw では使わないが読まれる）
-PGM_OCCUPIED_THRESH = 0.65
-PGM_FREE_THRESH = 0.196
+MAP_IMAGE_EXT = '.png'                     # map_server の画像（8 bit の灰色）
+MAP_PNG_PARAMS = [cv2.IMWRITE_PNG_COMPRESSION, 9]   # png の圧縮の強さ（0〜9。可逆なので値は変わらない）
+UNKNOWN_PIXEL = 255                        # map_server の画像の観測なしの値
+MAP_NEGATE = 0                             # map_server の yaml の項目（raw では使わないが読まれる）
+MAP_OCCUPIED_THRESH = 0.65
+MAP_FREE_THRESH = 0.196
 XY_DECIMALS = 3                            # yaml に書く原点の桁
 PIXEL_MAX = 255                            # 8 bit の画素の最大
 UNKNOWN_RGB = (120, 160, 220)              # 確認用の画像の観測なしの色
@@ -109,26 +113,29 @@ def check_image(prob, count, n_layers):
 
 
 def write_range(stem, z_min, z_max, max_lo, count, n_layers, origin, voxel_size, info):
-    """z の範囲 1 つの出力を書く（npz・pgm・yaml・確認用の画像）。
+    """z の範囲 1 つの出力を書く（map_server の png と yaml の組をフォルダに・npz・確認用の画像）。
     入力：出力の名前の前半、z の範囲、column_stats の結果、原点 (x, y)、ボクセルの大きさ、保存の情報（辞書）。出力：書いた yaml の場所。"""
     name = stem + RANGE_SUFFIX.format(z_min, z_max)
+    base = os.path.basename(name)
+    map_path = os.path.join(name, base)          # map_server の png と yaml（フォルダの名前 = ファイルの名前）
     # 行 0 を +y の端にする（map_server と同じ）
     max_lo, count = max_lo[::-1], count[::-1]
     prob = to_probability(max_lo)
     np.savez_compressed(name + '.npz', max_log_odds=max_lo, observed_count=count, resolution=voxel_size,
                         origin=np.asarray(origin), z_min=z_min, z_max=z_max, n_layers=n_layers)
-    pgm = np.where(count > 0, np.round(np.nan_to_num(prob) * PERCENT), UNKNOWN_PIXEL).astype(np.uint8)
-    cv2.imwrite(name + '.pgm', pgm)
-    doc = {'image': os.path.basename(name + '.pgm'), 'mode': 'raw', 'resolution': float(voxel_size),
+    image = np.where(count > 0, np.round(np.nan_to_num(prob) * PERCENT), UNKNOWN_PIXEL).astype(np.uint8)
+    os.makedirs(name, exist_ok=True)             # 同じ地図を変換し直すときは上書きする
+    cv2.imwrite(map_path + MAP_IMAGE_EXT, image, MAP_PNG_PARAMS)
+    doc = {'image': base + MAP_IMAGE_EXT, 'mode': 'raw', 'resolution': float(voxel_size),
            'origin': [round(float(origin[0]), XY_DECIMALS), round(float(origin[1]), XY_DECIMALS), 0.0],
-           'negate': PGM_NEGATE, 'occupied_thresh': PGM_OCCUPIED_THRESH, 'free_thresh': PGM_FREE_THRESH,
+           'negate': MAP_NEGATE, 'occupied_thresh': MAP_OCCUPIED_THRESH, 'free_thresh': MAP_FREE_THRESH,
            'value': f'max occupancy probability [%] over observed voxels overlapping [z_min, z_max]; {UNKNOWN_PIXEL} = no observed voxel',
            'z_min': float(z_min), 'z_max': float(z_max), 'n_layers': n_layers,
-           'source_map': os.path.basename(stem) + '.nvblx', 'save': info}
-    with open(name + '.yaml', 'w') as f:
+           'source_map': os.path.join(os.pardir, os.path.basename(stem) + '.nvblx'), 'save': info}   # yaml から見た場所
+    with open(map_path + '.yaml', 'w') as f:
         yaml.safe_dump(doc, f, sort_keys=False, allow_unicode=True)
     cv2.imwrite(name + CHECK_SUFFIX, check_image(prob, count, n_layers))
-    return name + '.yaml'
+    return map_path + '.yaml'
 
 
 def convert(path, z_ranges):
