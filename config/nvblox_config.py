@@ -10,7 +10,8 @@ nvblox.launch.py（import して使う）と tools/nvblox_record.sh（コマン�
 引数（launch では site:=<場所> と並べる。nvblox_record.sh では 5 番目から）：
   mapping_type:=static_occupancy   地図の種類（mode.yaml の値を上書き）
   voxel_size:=0.1                  ボクセルの大きさ [m]（mode.yaml の値を上書き）
-  map_clearing_radius_m:=10.0      地図の消去の半径 [m]（mode.yaml の値を上書き。tools/map_saver.py と組にする）
+  map_clearing_radius_m:=20.0      地図の消去の半径 [m]（mode.yaml の値を上書き。tools/map_saver.py と組にし、
+                                   R ≥ 保存の間隔 D + 点群を積み上げる距離 r。D = 10 m・r = 10 m で 20 m）
   sensors:=vlp16,realsense         重ねるセンサ（場所の sensors を置き換える）
   view:=robot|map                  RViz の視点（場所の rviz_view を置き換える）
   mesh:=true|false                 RViz でメッシュを表示するか（場所の rviz_mesh を置き換える）

@@ -2,6 +2,10 @@
 """ロボットが前回の保存から distance_m 離れたか、折り返したか、period_s 経ったら、nvblox の地図を保存し、2D の地図とパッチにする。
 
 nvblox_node の地図の消去（map_clearing_radius_m = R）と組にして使う：保存される地図は保存したときの位置の周り約 R になる（dev_log.md）。
+R は R ≥ D + r にする（D = distance_m、r = 点群を積み上げる距離の上限。config/nvblox/mapper.yaml の
+lidar_projective_integrator_max_integration_distance_m）。保存の直後に後ろ向きに r 先まで見た観測は、次の保存のときに
+ロボットから最大 D + r 離れるので、R がそれより小さいと次の保存の前に消され、どの保存にも残らない。
+D = 10 m・r = 10 m なので R = 20 m（nvblox_config.py の引数 map_clearing_radius_m:=20.0）。
 使うのは占有（mapping_type: static_occupancy）の層。パッチ（occupancy_patch.py）は全体地図の合成（patch_merge.py。送り先のサーバーで
 オフラインで動かす）の入力で、層（config/map_layers.yaml の z の範囲）ごと・マスごとの占有と空きのボクセルの数と最後に観測した時刻を持つ。
 使い方（コンテナの中。bag では use_sim_time:=true で、時間は bag の時刻で測る）：
@@ -39,7 +43,7 @@ from occupancy_patch import PatchMaker
 
 # ---- ROS のパラメータ（名前 → 既定値） ----
 PARAMS = {
-    'distance_m': 10.0,                   # 前回の保存からこれだけ離れたら保存する [m]（3 次元の直線距離）（仮）
+    'distance_m': 10.0,                   # 前回の保存からこれだけ離れたら保存する [m]（3 次元の直線距離。R ≥ D + r。上の説明）
     'turnback_m': 3.0,                    # 前回の保存から最も遠くまで行った点からこれだけ戻ったら保存する [m]（折り返しの端を残す）
     'period_s': 600.0,                    # 前回の保存からこれだけ経ったら保存する [s]（ROS の時刻）（仮）
     'check_period_s': 1.0,                # 位置と時間を確かめる間隔 [s]
