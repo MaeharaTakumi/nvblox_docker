@@ -15,6 +15,8 @@
   output_topic（/room_filtered_points） … 残した点群。部屋の中では height 1 の点の並び、素通しでは元の点群のまま
   room_topic（/current_room）           … 今の部屋の番号（std_msgs/Int32、0 = 素通し）。フレームごとに出す
   room_grid_topic（/current_room_grid）  … 確認用。今の部屋の膨張した範囲（地図全体の OccupancyGrid、範囲 100・外 0）。部屋が変わったときに出す
+  map_grid_topic（/room_map_grid）       … 確認用。部屋番号の格子地図（部屋でないマス = 番号 0 の壁・地図の外が 100、部屋が 0。
+                                           RViz の Map の map の色で黒と白）。起動時に 1 回だけ出す（transient_local）
   timing_csv（空なら書かない）           … フレームごとの時刻・部屋・点の数・TF を待った時間（届いてから処理を始めるまで）・処理時間
 """
 import os
@@ -45,6 +47,7 @@ PARAMS = {
     'output_topic': '/room_filtered_points',   # 残した点群
     'room_topic': '/current_room',        # 今の部屋の番号
     'room_grid_topic': '/current_room_grid',   # 確認用の今の部屋の膨張した範囲
+    'map_grid_topic': '/room_map_grid',   # 確認用の部屋番号の格子地図（部屋でないマスと部屋の 2 値）
     'map_frame': 'map',                   # 部屋番号の格子地図のフレーム
     'queue_length': 10,                   # TF を待つ点群の数の上限（超えたら古いものを捨てる。20 Hz で 0.5 s）
     'timing_csv': '',                     # フレームごとの記録の CSV の場所（空なら書かない）
@@ -54,6 +57,8 @@ PARAMS = {
 NO_ROOM = 0                               # 部屋でないマスの番号（素通し）
 GRID_INSIDE = 100                         # 確認用の OccupancyGrid の範囲の値
 GRID_OUTSIDE = 0                          # 範囲の外の値（RViz の Map の costmap の色では透明）
+MAP_NO_ROOM = 100                         # 確認用の部屋番号の格子地図の、部屋でないマスの値（RViz の Map の map の色で黒）
+MAP_ROOM = 0                              # 部屋のマスの値（白）
 CLOUD_QOS_DEPTH = 10                      # 点群の購読・配信の履歴の深さ
 STATS_EVERY_FRAMES = 200                  # このフレーム数ごとに処理時間などをログに出す（20 Hz で 10 s）
 MS_PER_S = 1000.0                         # 秒 → ミリ秒
@@ -151,6 +156,9 @@ class RoomCloudFilter(Node):
             PointCloud2, p['output_topic'], QoSProfile(depth=CLOUD_QOS_DEPTH, reliability=ReliabilityPolicy.RELIABLE))
         self.pub_room = self.create_publisher(Int32, p['room_topic'], latched)
         self.pub_grid = self.create_publisher(OccupancyGrid, p['room_grid_topic'], latched)
+        # 部屋番号の格子地図は変わらないので、起動時に 1 回だけ出す（時刻 0 = RViz は最新の TF で表示する）
+        self.pub_map = self.create_publisher(OccupancyGrid, p['map_grid_topic'], latched)
+        self.pub_map.publish(self.to_grid(np.where(self.labels == NO_ROOM, MAP_NO_ROOM, MAP_ROOM).astype(np.int8), Time().to_msg()))
         # 入力は BEST_EFFORT で受ける（RELIABLE の配信も受けられる）
         self.create_subscription(PointCloud2, p['input_topic'], self.on_cloud,
                                  QoSProfile(depth=CLOUD_QOS_DEPTH, reliability=ReliabilityPolicy.BEST_EFFORT))
@@ -194,6 +202,11 @@ class RoomCloudFilter(Node):
         if room != NO_ROOM:
             r0, c0, mask = self.room_mask(room)
             grid[r0:r0 + mask.shape[0], c0:c0 + mask.shape[1]][mask] = GRID_INSIDE
+        return self.to_grid(grid, stamp)
+
+    def to_grid(self, grid, stamp):
+        """部屋番号の格子地図と同じ形の値を、地図全体の OccupancyGrid にする。
+        入力：int8 の 2D 配列（行 0 が +y の端）・時刻。出力：OccupancyGrid（行 0 が -y の端）。"""
         pose = Pose()
         pose.position.x, pose.position.y = float(self.origin[0]), float(self.origin[1])
         info = MapMetaData(map_load_time=stamp, resolution=float(self.resolution),

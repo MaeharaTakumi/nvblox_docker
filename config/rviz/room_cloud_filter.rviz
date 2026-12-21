@@ -1,4 +1,4 @@
-# room_cloud_filter（tools/room_cloud_filter.py）の確かめ用：元の点群・残した点群・今の部屋の膨張した範囲を重ねて上から見る。
+# room_cloud_filter（tools/room_cloud_filter.py）の確かめ用：部屋番号の格子地図・元の点群・残した点群・今の部屋の膨張した範囲を重ねて上から見る。
 # 起動（コンテナの中）：rviz2 -d /root/nvblox/config/rviz/room_cloud_filter.rviz --ros-args -p use_sim_time:=true
 Panels:
   - Class: rviz_common/Displays
@@ -17,13 +17,39 @@ Panels:
 Visualization Manager:
   Class: ""
   Displays:
-    # 今の部屋の膨張した範囲（/current_room_grid。部屋が変わったときだけ transient_local で届く）。costmap の色では外（0）が透明
+    # 部屋番号の格子地図（/room_map_grid。起動時に 1 回だけ transient_local で届く）。部屋でないマス（番号 0。壁・地図の外）が黒、部屋が白。
+    # Draw Behind で常にいちばん下に描く
+    - Alpha: 1
+      Binary representation: false
+      Binary threshold: 100
+      Class: rviz_default_plugins/Map
+      Color Scheme: map
+      Draw Behind: true
+      Enabled: true
+      Name: RoomMap
+      Topic:
+        Depth: 1
+        Durability Policy: Transient Local
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /room_map_grid
+      Update Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /room_map_grid_updates
+      Use Timestamp: false
+      Value: true
+    # 今の部屋の膨張した範囲（/current_room_grid。部屋が変わったときだけ transient_local で届く）。costmap の色では外（0）が透明。
+    # 部屋番号の格子地図より上に描くため Draw Behind は使わない（点群は z ≈ 12〜14 m で、z = 0 のこの格子より上にあるので隠れない）
     - Alpha: 0.4
       Binary representation: false
       Binary threshold: 100
       Class: rviz_default_plugins/Map
       Color Scheme: costmap
-      Draw Behind: true
+      Draw Behind: false
       Enabled: true
       Name: CurrentRoomGrid
       Topic:
