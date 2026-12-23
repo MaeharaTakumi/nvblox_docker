@@ -44,13 +44,15 @@ RUN curl -sSL https://raw.githubusercontent.com/ros/rosdistro/master/ros.key -o 
 # ---------- ROS 2 Jazzy・nvblox・RViz2 ----------
 # ベースのイメージは libcublas-13-2 を固定（apt-mark hold）しているが、Isaac ROS が引き込む cuda-libraries-13-2 が
 # それより新しい版を求めるので、固定を外す
+# python3-openvdb は 3D ボクセルの地図（.vdb）の読み書き（tools/voxel_vdb.py）に使う
 RUN apt-mark unhold libcublas-13-2 && \
     apt-get update && \
     apt-get install -y \
     ros-jazzy-ros-base \
     ros-jazzy-rviz2 \
     ros-jazzy-isaac-ros-nvblox \
-    mesa-utils && \
+    mesa-utils \
+    python3-openvdb && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 

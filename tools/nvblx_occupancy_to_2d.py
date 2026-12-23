@@ -3,7 +3,7 @@
 
 使い方（コンテナの中でもホストでも。numpy・opencv・yaml だけを使う）：
   python3 nvblx_occupancy_to_2d.py <地図>.nvblx [層の yaml]   （層の yaml を省くと LAYERS_YAML）
-  map_saver.py は保存のたびに convert() を呼び、返った列の値でパッチ（occupancy_patch.py）も作る。
+  map_saver.py は保存のたびに convert() を呼び、返った列の値でパッチ（occupancy_patch.py）を、3D の値で .vdb（voxel_vdb.py）を作る。
 2D の 1 マス（ボクセルと同じ大きさ）の値：
   - 占有の最大値：層の z の範囲に少しでも掛かるボクセル（nvblox の 2D の ESDF と同じ決め方）のうち、観測のあるもの（log-odds ≠ 0）の
     log-odds の最大（確率の最大と同じ）
@@ -177,7 +177,8 @@ def write_layer(stem, layer, layers_version, columns, origin, voxel_size, info):
 
 def convert(path, layers_doc):
     """.nvblx を層ごとに 2D にして書く。入力：.nvblx の場所、load_layers の辞書。
-    出力：(書いた yaml の場所のリスト, 層ごとの layer_columns の配列のリスト, 原点の (x, y) の番号, ボクセルの大きさ [m])。"""
+    出力：(書いた yaml の場所のリスト, 層ごとの layer_columns の配列のリスト, 原点の (x, y) の番号, ボクセルの大きさ [m],
+    log-odds の配列, ブロックの番号)。最後の 2 つは load_occupancy の 3D の値（呼び出し側が読み直さずに使う）。"""
     log_odds, blocks, block_size = load_occupancy(path)
     voxel_size = block_size / VOXELS_PER_SIDE
     origin_index, _ = grid_of(blocks)
@@ -190,7 +191,7 @@ def convert(path, layers_doc):
     columns = [layer_columns(log_odds, blocks, voxel_size, layer['z_min'], layer['z_max']) for layer in layers_doc['layers']]
     outputs = [write_layer(stem, layer['id'], layers_doc['version'], c, origin_index * voxel_size, voxel_size, info)
                for layer, c in zip(layers_doc['layers'], columns)]
-    return outputs, columns, origin_index, voxel_size
+    return outputs, columns, origin_index, voxel_size, log_odds, blocks
 
 
 def main(argv):

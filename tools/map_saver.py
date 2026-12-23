@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ロボットが前回の保存から distance_m 離れたか、折り返したか、period_s 経ったら、nvblox の地図を保存し、2D の地図とパッチにする。
+"""ロボットが前回の保存から distance_m 離れたか、折り返したか、period_s 経ったら、nvblox の地図を保存し、2D の地図・パッチ・3D ボクセルの地図（.vdb）にする。
 
 nvblox_node の地図の消去（map_clearing_radius_m = R）と組にして使う：保存される地図は保存したときの位置の周り約 R になる（dev_log.md）。
 R は R ≥ D + r にする（D = distance_m、r = 点群を積み上げる距離の上限。config/nvblox/mapper.yaml の
@@ -19,6 +19,8 @@ distance_m 離れる前に折り返すと、端を見た位置から離れてか
   trajectory.csv     … 確かめるたびのロボットの位置と向き（ros_time_s は TF の時刻）
   patches/NNNN.npz   … パッチ（中身は occupancy_patch.py の先頭）
   patches/index.csv  … パッチごとに 1 行（ロボットの名前・時刻・きっかけ・位置・格子・前回からの距離と時間・かかった時間）
+  voxels/NNNN.vdb    … 3D ボクセルの地図（OpenVDB。グリッド log_odds。形と座標は voxel_vdb.py の先頭）。全体の 3D の地図の合成
+                         （voxel_merge.py）の入力。メタデータは ros_time_s・robot・robot_xyz・robot_yaw・trigger・frame
   nvblx/NNNN.nvblx   … ~/save_map の地図（範囲は切らない。メモリにある地図すべて）
   nvblx/NNNN_info.yaml … 保存の情報：きっかけ・保存を頼んだ ROS の時刻・実時間・ロボットの位置・前回からの距離と時間・保存にかかった時間
   nvblx/NNNN_L<層>/   … nvblx_occupancy_to_2d.py の 2D の地図（層ごとのフォルダに map_server の png と yaml）。
@@ -40,6 +42,7 @@ from tf2_ros import Buffer, TransformListener
 
 from nvblx_occupancy_to_2d import convert, count_blocks, load_layers
 from occupancy_patch import make_patch
+from voxel_vdb import LOG_ODDS_GRID, VDB_EXT, write_vdb
 
 # ---- ROS のパラメータ（名前 → 既定値） ----
 PARAMS = {
@@ -62,6 +65,7 @@ TRAJECTORY_NAME = 'trajectory.csv'
 TRAJECTORY_HEADER = 'ros_time_s,x,y,z,qx,qy,qz,qw\n'
 NVBLX_DIR = 'nvblx'                       # 保存した地図と 2D の地図
 PATCH_DIR = 'patches'
+VOXEL_DIR = 'voxels'                      # 3D ボクセルの地図（.vdb）
 SAVE_NAME = '{:04d}'                      # 保存ごとの名前（番号は 1 から）
 MAP_EXT = '.nvblx'
 PATCH_EXT = '.npz'
@@ -97,7 +101,7 @@ def open_csv(path, header):
 
 
 class MapSaver(Node):
-    """距離・折り返し・時間をきっかけに nvblox の地図を保存し、2D の地図とパッチにするノード。"""
+    """距離・折り返し・時間をきっかけに nvblox の地図を保存し、2D の地図・パッチ・3D ボクセルの地図にするノード。"""
 
     def __init__(self):
         """パラメータを読み、保存のフォルダ・TF・サービスの呼び出し・確かめのタイマーを用意する。"""
@@ -108,8 +112,10 @@ class MapSaver(Node):
         self.layers = load_layers(p['layers_yaml'])
         self.run_dir = os.path.join(p['save_dir'], datetime.now().strftime(RUN_DIR_FORMAT))
         self.nvblx_dir, self.patch_dir = os.path.join(self.run_dir, NVBLX_DIR), os.path.join(self.run_dir, PATCH_DIR)
+        self.voxel_dir = os.path.join(self.run_dir, VOXEL_DIR)
         os.makedirs(self.nvblx_dir)
         os.makedirs(self.patch_dir)
+        os.makedirs(self.voxel_dir)
         shutil.copyfile(p['layers_yaml'], os.path.join(self.run_dir, LAYERS_NAME))
         self.trajectory = open_csv(os.path.join(self.run_dir, TRAJECTORY_NAME), TRAJECTORY_HEADER)
         self.index = open_csv(os.path.join(self.patch_dir, INDEX_NAME), INDEX_HEADER)
@@ -170,7 +176,7 @@ class MapSaver(Node):
         future.add_done_callback(lambda f: self.on_saved(f, name, info, pos, yaw, now, t_request))
 
     def on_saved(self, future, name, info, pos, yaw, now, t_request):
-        """保存の返事を受け、保存の情報を書いて 2D の地図とパッチにする。保存に失敗したときと、地図が空（点群を積み上げる前。
+        """保存の返事を受け、保存の情報を書いて 2D の地図・パッチ・3D ボクセルの地図にする。保存に失敗したときと、地図が空（点群を積み上げる前。
         bag の始めの TF が遅れる間など）のときは、前回を変えずに次の確かめで頼み直す（同じ番号の名前で上書きする）。
         入力：返事・保存の名前（番号）・保存の情報・頼んだときの位置と向きと ROS の時刻・頼んだ実時間（perf_counter）。"""
         self.busy = False
@@ -189,7 +195,7 @@ class MapSaver(Node):
             yaml.safe_dump(info, f, sort_keys=False, allow_unicode=True)
         # 2D の地図を書き、同じ列の値からパッチを作る（パッチの時刻は保存を頼んだ ROS の時刻）
         t0 = time.perf_counter()
-        _, columns, origin_index, voxel_size = convert(stem + MAP_EXT, self.layers)
+        _, columns, origin_index, voxel_size, log_odds, blocks = convert(stem + MAP_EXT, self.layers)
         n_occupied, n_free, p_max, n_voxels = make_patch(columns)
         origin = origin_index * voxel_size
         np.savez_compressed(os.path.join(self.patch_dir, name + PATCH_EXT), robot=self.robot_name, ros_time_s=to_seconds(now),
@@ -197,6 +203,10 @@ class MapSaver(Node):
                             resolution=voxel_size, shape=np.array(n_occupied.shape[1:]),
                             layers_version=self.layers['version'], layer_ids=[layer['id'] for layer in self.layers['layers']],
                             n_occupied=n_occupied, n_free=n_free, p_max=p_max, n_voxels=n_voxels)
+        # 3D の地図を書く（値は convert が読んだもの）
+        write_vdb(os.path.join(self.voxel_dir, name + VDB_EXT), {LOG_ODDS_GRID: log_odds}, blocks, voxel_size,
+                  {'ros_time_s': to_seconds(now), 'robot': self.robot_name, 'robot_xyz': tuple(pos.tolist()), 'robot_yaw': yaw,
+                   'trigger': info['trigger'], 'frame': self.map_frame})
         process_wall = time.perf_counter() - t0
         x, y, z = info['robot_xyz']
         self.index.write(f"{self.seq},{name + PATCH_EXT},{self.robot_name},{to_seconds(now):.{TIME_DECIMALS}f},{info['trigger']},{x},{y},{z},"
@@ -205,7 +215,7 @@ class MapSaver(Node):
                          f"{info['back_from_farthest_m']},{info['elapsed_from_last_s']},"
                          f"{save_wall:.{TIME_DECIMALS}f},{process_wall:.{TIME_DECIMALS}f}\n")
         self.get_logger().info(f"saved {name} ({info['trigger']}, ros time {info['ros_time_s']}, save {save_wall:.2f} s, "
-                               f'2D and patch {process_wall:.2f} s, {n_occupied.shape[1]} x {n_occupied.shape[2]} cells)')
+                               f'2D, patch and vdb {process_wall:.2f} s, {n_occupied.shape[1]} x {n_occupied.shape[2]} cells)')
 
 
 def main():

@@ -6,6 +6,7 @@ maps/
 *.stl
 *.glb
 *.nvblx
+*.vdb
 *.pcd
 *.db3
 *.mcap
