@@ -5,12 +5,12 @@
   python3 voxel_merge.py <走行のフォルダ>
 入力：<走行のフォルダ>/voxels/NNNN.vdb（無ければ nvblx/NNNN.nvblx）と、保存の時刻・位置・きっかけの patches/index.csv
 決め方（ボクセルごと。保存を番号の順に処理する）：
-  番号 n の保存で観測のあるボクセル（log-odds ≠ 0）だけを、その保存の値 S にする（L ← S）。値が今の L と違えば last_seq ← n。
+  番号 n の保存で観測のあるボクセル（log-odds ≠ 0）だけを、その保存の値 S にする（L ← S、seen_seq ← n）。値が今の L と違えば last_seq ← n。
   観測の無いボクセルは変えない（最新の保存を優先し、未観測だけを過去の値で埋める）。
   保存の値はそれまでの観測を足した log-odds なので、保存どうしは足さない（同じ観測を 2 回数えることになる）。
 出力：
-  <走行のフォルダ>/voxel_map.vdb … グリッド log_odds・last_seq（voxel_vdb.py の先頭）。メタデータは frame・run・robot・
-    saves（JSON の文字列。保存ごとの seq・ros_time_s・xyz・trigger。last_seq から時刻と位置を引くのに使う）
+  <走行のフォルダ>/voxel_map.vdb … グリッド log_odds・last_seq・seen_seq（voxel_vdb.py の先頭）。メタデータは frame・run・robot・
+    saves（JSON の文字列。保存ごとの seq・ros_time_s・xyz・trigger。last_seq・seen_seq から時刻と位置を引くのに使う）
   <走行のフォルダ>/voxel_map.ply … 確認用。占有（log-odds > 0）のボクセルの中心の点を高さで色分けしたもの
 """
 import csv
@@ -24,7 +24,7 @@ import numpy as np
 import yaml
 
 from nvblx_occupancy_to_2d import UNOBSERVED_LOG_ODDS, VOXEL_DTYPE, VOXELS_PER_SIDE
-from voxel_vdb import LAST_SEQ_GRID, LOG_ODDS_GRID, load_map, voxel_centers, write_vdb
+from voxel_vdb import LAST_SEQ_GRID, LOG_ODDS_GRID, SEEN_SEQ_GRID, block_rows, grow, load_map, voxel_centers, write_vdb
 
 # ---- 入力（<走行のフォルダ> からの場所） ----
 VDB_SAVES = 'voxels/*.vdb'
@@ -55,20 +55,18 @@ def read_index(run_dir):
 
 def merge(saves):
     """保存を番号の順に合成する。入力：find_saves のリスト。
-    出力：(log-odds, last_seq, ブロックの番号, ボクセルの大きさ [m])。配列の形は voxel_vdb.py の先頭。"""
+    出力：({グリッドの名前: 値}（log_odds・last_seq・seen_seq）, ブロックの番号, ボクセルの大きさ [m])。配列の形は voxel_vdb.py の先頭。"""
     rows = {}                                           # ブロックの番号 → 全体の配列の行
-    shape = (0,) + (VOXELS_PER_SIDE,) * 3
-    log_odds, last_seq = np.empty(shape, VOXEL_DTYPE), np.empty(shape, VOXEL_DTYPE)
+    log_odds, last_seq, seen_seq = (np.empty((0,) + (VOXELS_PER_SIDE,) * 3, VOXEL_DTYPE) for _ in range(3))
     for seq, path in saves:
         values, blocks, voxel_size = load_map(path)
-        at = np.array([rows.setdefault(block, len(rows)) for block in map(tuple, blocks.tolist())])
-        # 新しいブロックの行を、観測なしの値で足す
-        added = np.full((len(rows) - len(log_odds),) + shape[1:], UNOBSERVED_LOG_ODDS, VOXEL_DTYPE)
-        log_odds, last_seq = np.concatenate([log_odds, added]), np.concatenate([last_seq, added])
+        at = block_rows(rows, blocks)
+        log_odds, last_seq, seen_seq = (grow(v, len(rows), UNOBSERVED_LOG_ODDS) for v in (log_odds, last_seq, seen_seq))
         observed = values != UNOBSERVED_LOG_ODDS
         last_seq[at] = np.where(observed & (values != log_odds[at]), seq, last_seq[at])
+        seen_seq[at] = np.where(observed, seq, seen_seq[at])
         log_odds[at] = np.where(observed, values, log_odds[at])
-    return log_odds, last_seq, np.array(list(rows)), voxel_size
+    return {LOG_ODDS_GRID: log_odds, LAST_SEQ_GRID: last_seq, SEEN_SEQ_GRID: seen_seq}, np.array(list(rows)), voxel_size
 
 
 def write_ply(path, points):
@@ -87,7 +85,7 @@ def write_ply(path, points):
 def main(run_dir):
     """走行 1 回の保存を合成して voxel_map.vdb と voxel_map.ply を書く。入力：走行のフォルダ。"""
     saves, index = find_saves(run_dir), read_index(run_dir)
-    log_odds, last_seq, blocks, voxel_size = merge(saves)
+    layers, blocks, voxel_size = merge(saves)
     with open(os.path.join(run_dir, LAYERS_YAML)) as f:
         frame = yaml.safe_load(f)['frame']
     records = [{'seq': int(r['seq']), 'ros_time_s': float(r['ros_time_s']), 'xyz': [float(r[k]) for k in 'xyz'],
@@ -95,11 +93,11 @@ def main(run_dir):
     metadata = {'frame': frame, 'run': os.path.basename(os.path.abspath(run_dir)), 'robot': index[0]['robot'],
                 'saves': json.dumps(records)}
     stem = os.path.join(run_dir, MAP_NAME)
-    write_vdb(stem + '.vdb', {LOG_ODDS_GRID: log_odds, LAST_SEQ_GRID: last_seq}, blocks, voxel_size, metadata)
-    occupied = log_odds > OCCUPIED_LOG_ODDS
+    write_vdb(stem + '.vdb', layers, blocks, voxel_size, metadata)
+    occupied = layers[LOG_ODDS_GRID] > OCCUPIED_LOG_ODDS
     write_ply(stem + '.ply', voxel_centers(blocks, occupied, voxel_size))
     print(f'{len(saves)} saves ({saves[0][1]} ...) -> {stem}.vdb, .ply: {len(blocks)} blocks, '
-          f'{(log_odds != UNOBSERVED_LOG_ODDS).sum()} observed, {occupied.sum()} occupied voxels')
+          f'{(layers[LOG_ODDS_GRID] != UNOBSERVED_LOG_ODDS).sum()} observed, {occupied.sum()} occupied voxels')
 
 
 if __name__ == '__main__':
