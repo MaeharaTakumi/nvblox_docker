@@ -5,7 +5,7 @@
   python3 patch_merge.py <走行のフォルダ> [<走行のフォルダ> ...]
   全体地図（GLOBAL_DIR）が無ければ BIM の地図から始める。合成したパッチは GLOBAL_DIR/merged.csv に書き、もう一度渡しても合成しない。
   新しいパッチは走行をまたいで時刻の順に合成する（全体地図の時刻より前のパッチを後から合成すると減衰の時間が負になるので、時刻の順に送る前提）。
-更新（層ごと・マスごと。パッチの last_observed_s がそのパッチの時刻と同じマス = 前回の保存からの新しい観測のマスだけを更新する）：
+更新（層ごと・マスごと。パッチに観測のあるマスだけを更新する。柱のボクセルがすべて未観測のマスは変えない）：
   パッチの値：柱に占有のボクセルが 1 つでもあれば l = L_OCC、w = 1 ／ 占有がなく空きが見えたら l = L_FREE、w = n_free / N
   長期・短期とも：W ← W・exp(−(t − t_last) / τ)、L ← (W・L + w・l) / (W + w)、W ← min(W + w, W_max)、t_last ← t
     （長期は τ = TAU_L_S・W_max = W_L_MAX。短期は τ = TAU_S_S・W_max = W_S_MAX、ただし L_S < L_L（長期より空き寄り）のマスは TAU_S_FREE_S）
@@ -133,15 +133,15 @@ def short_tau(l_long, l_short):
     return np.where(l_short < l_long, TAU_S_FREE_S, TAU_S_S)
 
 
-def update(state, region, new, l, w, t, tau, w_max):
-    """長期か短期の全体地図のうち、新しい観測のあるマスを更新する。
-    入力：全体地図（{L, W, t} の辞書。その場で書き換える）、パッチの重なる (行, 列) のスライス、新しい観測のマス (層, 行, 列) の bool、
+def update(state, region, seen, l, w, t, tau, w_max):
+    """長期か短期の全体地図のうち、観測のあるマスを更新する。
+    入力：全体地図（{L, W, t} の辞書。その場で書き換える）、パッチの重なる (行, 列) のスライス、観測のあるマス (層, 行, 列) の bool、
     観測の値 l・重み w（同じ形）、パッチの時刻 [s]、時定数 [s]（数かマスごとの配列）、重みの上限。"""
     L, W, T = (state[k][(slice(None),) + region] for k in STATE_KEYS)   # 全体地図の重なる所（書き換えると全体地図も変わる）
-    decayed = W[new] * np.exp(-(t - T[new]) / np.broadcast_to(tau, new.shape)[new])
-    L[new] = (decayed * L[new] + w[new] * l[new]) / (decayed + w[new])
-    W[new] = np.minimum(decayed + w[new], w_max)
-    T[new] = t
+    decayed = W[seen] * np.exp(-(t - T[seen]) / np.broadcast_to(tau, seen.shape)[seen])
+    L[seen] = (decayed * L[seen] + w[seen] * l[seen]) / (decayed + w[seen])
+    W[seen] = np.minimum(decayed + w[seen], w_max)
+    T[seen] = t
 
 
 def merge_patch(long, short, grid, patch):
@@ -150,13 +150,13 @@ def merge_patch(long, short, grid, patch):
     cells, view = (slice(None),) + src, (slice(None),) + region   # パッチの重なる所・全体地図の重なる所
     n_occupied, n_free = patch['n_occupied'][cells], patch['n_free'][cells]
     t = float(patch['ros_time_s'])
-    new = patch['last_observed_s'][cells] == t          # 前回の保存からの新しい観測のマス（観測なしは NaN なので外れる）
     occupied = n_occupied > 0
+    seen = occupied | (n_free > 0)                      # 観測のあるマス
     l = np.where(occupied, L_OCC, L_FREE)
     w = np.where(occupied, 1.0, n_free / patch['n_voxels'][:, None, None])
     tau_s = short_tau(long['L'][view], short['L'][view])   # 長期を更新する前の値で決める
-    update(long, region, new, l, w, t, TAU_L_S, W_L_MAX)
-    update(short, region, new, l, w, t, tau_s, W_S_MAX)
+    update(long, region, seen, l, w, t, TAU_L_S, W_L_MAX)
+    update(short, region, seen, l, w, t, tau_s, W_S_MAX)
 
 
 def nav_values(long, short, t):

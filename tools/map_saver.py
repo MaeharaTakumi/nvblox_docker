@@ -7,7 +7,7 @@ lidar_projective_integrator_max_integration_distance_m）。保存の直後に�
 ロボットから最大 D + r 離れるので、R がそれより小さいと次の保存の前に消され、どの保存にも残らない。
 D = 10 m・r = 10 m なので R = 20 m（nvblox_config.py の引数 map_clearing_radius_m:=20.0）。
 使うのは占有（mapping_type: static_occupancy）の層。パッチ（occupancy_patch.py）は全体地図の合成（patch_merge.py。送り先のサーバーで
-オフラインで動かす）の入力で、層（config/map_layers.yaml の z の範囲）ごと・マスごとの占有と空きのボクセルの数と最後に観測した時刻を持つ。
+オフラインで動かす）の入力で、層（config/map_layers.yaml の z の範囲）ごと・マスごとの占有と空きのボクセルの数・占有の確率の最大と、保存の時刻を持つ。
 使い方（コンテナの中。bag では use_sim_time:=true で、時間は bag の時刻で測る）：
   python3 /root/nvblox/tools/map_saver.py --ros-args -p use_sim_time:=true [-p distance_m:=10.0 …]（パラメータは PARAMS）
 check_period_s ごとに map → robot_frame の TF（最新）を引き、起動して最初に TF が引けた位置・時刻を「前回」とする。
@@ -39,7 +39,7 @@ from rclpy.time import Time
 from tf2_ros import Buffer, TransformListener
 
 from nvblx_occupancy_to_2d import convert, count_blocks, load_layers
-from occupancy_patch import PatchMaker
+from occupancy_patch import make_patch
 
 # ---- ROS のパラメータ（名前 → 既定値） ----
 PARAMS = {
@@ -113,7 +113,6 @@ class MapSaver(Node):
         shutil.copyfile(p['layers_yaml'], os.path.join(self.run_dir, LAYERS_NAME))
         self.trajectory = open_csv(os.path.join(self.run_dir, TRAJECTORY_NAME), TRAJECTORY_HEADER)
         self.index = open_csv(os.path.join(self.patch_dir, INDEX_NAME), INDEX_HEADER)
-        self.patches = PatchMaker(len(self.layers['layers']))
         self.last = None                      # 前回の保存の (位置 (3,), ROS の時刻)。最初は TF が引けた位置・時刻
         self.farthest = None                  # 前回の保存から最も遠くまで行った点の (位置 (3,), 前回の保存からの距離 [m])
         self.seq = 0                          # 保存した数
@@ -188,20 +187,19 @@ class MapSaver(Node):
         info['save_wall_s'] = round(save_wall, TIME_DECIMALS)
         with open(stem + INFO_SUFFIX, 'w') as f:
             yaml.safe_dump(info, f, sort_keys=False, allow_unicode=True)
-        # 2D の地図を書き、同じ列の値からパッチを作る（パッチの時刻は丸めない ROS の時刻。合成で「今回の観測」を見分けるのに使う）
+        # 2D の地図を書き、同じ列の値からパッチを作る（パッチの時刻は保存を頼んだ ROS の時刻）
         t0 = time.perf_counter()
         _, columns, origin_index, voxel_size = convert(stem + MAP_EXT, self.layers)
-        t_save = to_seconds(now)
-        n_occupied, n_free, n_voxels, last_observed = self.patches.make(columns, origin_index, t_save)
+        n_occupied, n_free, p_max, n_voxels = make_patch(columns)
         origin = origin_index * voxel_size
-        np.savez_compressed(os.path.join(self.patch_dir, name + PATCH_EXT), robot=self.robot_name, ros_time_s=t_save,
+        np.savez_compressed(os.path.join(self.patch_dir, name + PATCH_EXT), robot=self.robot_name, ros_time_s=to_seconds(now),
                             trigger=info['trigger'], robot_xyz=pos, robot_yaw=yaw, origin_index=origin_index, origin=origin,
                             resolution=voxel_size, shape=np.array(n_occupied.shape[1:]),
                             layers_version=self.layers['version'], layer_ids=[layer['id'] for layer in self.layers['layers']],
-                            n_occupied=n_occupied, n_free=n_free, n_voxels=n_voxels, last_observed_s=last_observed)
+                            n_occupied=n_occupied, n_free=n_free, p_max=p_max, n_voxels=n_voxels)
         process_wall = time.perf_counter() - t0
         x, y, z = info['robot_xyz']
-        self.index.write(f"{self.seq},{name + PATCH_EXT},{self.robot_name},{t_save:.{TIME_DECIMALS}f},{info['trigger']},{x},{y},{z},"
+        self.index.write(f"{self.seq},{name + PATCH_EXT},{self.robot_name},{to_seconds(now):.{TIME_DECIMALS}f},{info['trigger']},{x},{y},{z},"
                          f"{info['robot_yaw']},{origin[0]:.{XYZ_DECIMALS}f},{origin[1]:.{XYZ_DECIMALS}f},"
                          f"{n_occupied.shape[1]},{n_occupied.shape[2]},{info['distance_from_last_m']},"
                          f"{info['back_from_farthest_m']},{info['elapsed_from_last_s']},"

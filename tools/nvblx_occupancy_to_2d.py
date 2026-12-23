@@ -125,6 +125,12 @@ def to_probability(log_odds):
     return 1.0 / (1.0 + np.exp(-log_odds))
 
 
+def to_percent(max_lo):
+    """列ごとの log-odds の最大を map_server の raw の画素にする。入力：column_stats の最大の配列。
+    出力：確率 [%]（0〜100。観測なしは UNKNOWN_PIXEL）の配列。"""
+    return np.where(np.isnan(max_lo), UNKNOWN_PIXEL, np.round(np.nan_to_num(to_probability(max_lo)) * PERCENT))
+
+
 def write_map_server(path, values, origin, resolution, extra):
     """map_server の raw の png と yaml を書く。入力：拡張子なしの場所（<フォルダ>/<名前>。フォルダも作る）、
     画素の値 (行 = y、行 0 が -y の端。0〜100 か UNKNOWN_PIXEL)、原点 (x, y) [m]、マスの大きさ [m]、yaml に足す項目（辞書）。
@@ -161,11 +167,10 @@ def write_layer(stem, layer, layers_version, columns, origin, voxel_size, info):
     n_voxels = columns.shape[2]
     np.savez_compressed(name + '.npz', max_log_odds=max_lo, observed_count=count, resolution=voxel_size,
                         origin=np.asarray(origin), layer=layer, layers_version=layers_version, n_voxels=n_voxels)
-    values = np.where(count > 0, np.round(np.nan_to_num(prob) * PERCENT), UNKNOWN_PIXEL)
     extra = {'value': f'max occupancy probability [%] over observed voxels in the layer; {UNKNOWN_PIXEL} = no observed voxel',
              'layer': layer, 'layers_version': layers_version, 'n_voxels': n_voxels,
              'source_map': os.path.join(os.pardir, os.path.basename(stem) + '.nvblx'), 'save': info}   # yaml から見た場所
-    out = write_map_server(os.path.join(name, os.path.basename(name)), values, origin, voxel_size, extra)
+    out = write_map_server(os.path.join(name, os.path.basename(name)), to_percent(max_lo), origin, voxel_size, extra)
     cv2.imwrite(name + CHECK_SUFFIX, check_image(prob, count, n_voxels))
     return out
 
