@@ -6,7 +6,9 @@
 出すもの（標準出力）：
   - 占有（log-odds > 0）・空き（< 0）・未観測（0）の混同行列（行 = A、列 = B）。どちらかの地図にあるブロックのボクセルだけを数えるので、
     「両方とも未観測」の数はブロックの確保のしかたで変わる
-  - 両方で観測のあるボクセルの占有・空きの一致率と、A と B の占有の IoU（両方で占有 ÷ どちらかで占有。両方で観測のあるボクセルだけ）
+  - 全体一致率・占有の IoU・占有の F1（Dice 係数）を、次の 2 つの範囲で（式は scores）
+      observed in both   … 両方の地図で観測のあるボクセルだけ
+      observed in either … どちらかの地図で観測のあるボクセル。片方だけで観測のあるボクセルは不一致に数える
   - 両方で観測のあるボクセルの log-odds の差（A − B）の分布
 """
 import sys
@@ -38,6 +40,15 @@ def confusion(a, b):
     return np.bincount(code.ravel(), minlength=n * n).reshape(n, n)
 
 
+def scores(counts):
+    """混同行列から全体一致率・占有の IoU・占有の F1 を求める。一致 = 占有どうし + 空きどうし、IoU = 両方で占有 ÷ どちらかで占有、
+    F1 = 2 × 両方で占有 ÷（A の占有 + B の占有）。入力：confusion の数（範囲の外の組は 0 にしておく）。出力：(数, 一致率, IoU, F1)。"""
+    total, both = counts.sum(), counts[OCCUPIED, OCCUPIED]
+    occupied_a, occupied_b = counts[OCCUPIED].sum(), counts[:, OCCUPIED].sum()
+    return (total, (both + counts[FREE, FREE]) / total, both / (occupied_a + occupied_b - both),
+            2 * both / (occupied_a + occupied_b))
+
+
 def main(path_a, path_b):
     """2 つの地図を比べて標準出力に書く。入力：地図 A・B の場所。"""
     (values_a, blocks_a, size_a), (values_b, blocks_b, size_b) = load_map(path_a), load_map(path_b)
@@ -52,10 +63,14 @@ def main(path_a, path_b):
         print(f'{name:<11}' + ''.join(f'{count:>14,}' for count in line))
 
     both = (a != 0) & (b != 0)
-    agree = counts[FREE, FREE] + counts[OCCUPIED, OCCUPIED]
-    either_occupied = agree - counts[FREE, FREE] + counts[FREE, OCCUPIED] + counts[OCCUPIED, FREE]
-    print(f'\nobserved in both: {both.sum():,}\nfree/occupied agreement: {agree / both.sum():.4%}'
-          f'\noccupied IoU: {counts[OCCUPIED, OCCUPIED] / either_occupied:.4%}')
+    in_either = counts.copy()
+    in_either[UNOBSERVED, UNOBSERVED] = 0
+    in_both = in_either.copy()
+    in_both[UNOBSERVED] = in_both[:, UNOBSERVED] = 0
+    print(f'\n{"":<19}{"voxels":>14}{"agreement":>12}{"IoU":>12}{"F1":>12}')
+    for name, part in (('observed in both', in_both), ('observed in either', in_either)):
+        total, *values = scores(part)
+        print(f'{name:<19}{total:>14,}' + ''.join(f'{v:>12.4%}' for v in values))
 
     diff = a[both] - b[both]
     print(f'\nlog-odds A - B: mean {diff.mean():.4f}, std {diff.std():.4f}, mean |diff| {np.abs(diff).mean():.4f}')

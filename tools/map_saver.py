@@ -10,6 +10,7 @@ D = 10 m・r = 10 m なので R = 20 m（nvblox_config.py の引数 map_clearing
 オフラインで動かす）の入力で、層（config/map_layers.yaml の z の範囲）ごと・マスごとの占有と空きのボクセルの数・占有の確率の最大と、保存の時刻を持つ。
 使い方（コンテナの中。bag では use_sim_time:=true で、時間は bag の時刻で測る）：
   python3 /root/nvblox/tools/map_saver.py --ros-args -p use_sim_time:=true [-p distance_m:=10.0 …]（パラメータは PARAMS）
+走行の終わりなど、きっかけが起きない所の地図を残すときは、サービス ~/save_now（std_srvs/Trigger）で今の地図を保存する（きっかけは manual）。
 check_period_s ごとに map → robot_frame の TF（最新）を引き、起動して最初に TF が引けた位置・時刻を「前回」とする。
 折り返し：前回の保存から最も遠くまで行った点から turnback_m 戻ったら保存する。前回の保存からの距離だけでは、通路の端で
 distance_m 離れる前に折り返すと、端を見た位置から離れてから保存することになり、端が消去された後の地図しか残らないため。
@@ -38,6 +39,7 @@ from nvblox_msgs.srv import FilePath
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
+from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener
 
 from nvblx_occupancy_to_2d import convert, count_blocks, load_layers
@@ -76,6 +78,7 @@ INDEX_HEADER = ('seq,file,robot,ros_time_s,trigger,x,y,z,yaw,origin_x,origin_y,r
 TRIGGER_DISTANCE = 'distance'
 TRIGGER_TURNBACK = 'turnback'
 TRIGGER_TIME = 'time'
+TRIGGER_MANUAL = 'manual'                 # ~/save_now で頼まれた保存
 NS_PER_S = 1e9
 TIME_DECIMALS = 3                         # 時刻・時間を書く桁
 XYZ_DECIMALS = 3
@@ -128,6 +131,7 @@ class MapSaver(Node):
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.client = self.create_client(FilePath, p['save_service'])
         self.create_timer(p['check_period_s'], self.check)
+        self.create_service(Trigger, '~/save_now', self.on_save_now)
         self.get_logger().info(f'save to {self.run_dir} every {self.distance_m:g} m, {self.turnback_m:g} m turnback or '
                                f"{self.period_s:g} s, layers {self.layers['layers']} (version {self.layers['version']})")
 
@@ -159,6 +163,20 @@ class MapSaver(Node):
             self.get_logger().warn(f'{self.client.srv_name} is not ready', throttle_duration_sec=WARN_THROTTLE_S)
             return
         self.request_save(trigger, pos, yaw_of(q), now, distance, back, elapsed)
+
+    def on_save_now(self, _, response):
+        """~/save_now を受けて、今の地図の保存を頼む（保存の完了は待たない。ログの saved で確かめる）。
+        入力：Trigger の要求と返事。出力：返事（保存を待っている間や、まだ TF が引けていないときは success が False）。"""
+        if self.busy or self.last is None or not self.client.service_is_ready():
+            response.success, response.message = False, 'busy, no TF yet, or the save service is not ready'
+            return response
+        tf = self.tf_buffer.lookup_transform(self.map_frame, self.robot_frame, Time())
+        t, now = tf.transform.translation, self.get_clock().now()
+        pos = np.array([t.x, t.y, t.z])
+        self.request_save(TRIGGER_MANUAL, pos, yaw_of(tf.transform.rotation), now, float(np.linalg.norm(pos - self.last[0])),
+                          float(np.linalg.norm(pos - self.farthest[0])), to_seconds(now - self.last[1]))
+        response.success, response.message = True, f'requested save {self.seq + 1}'
+        return response
 
     def request_save(self, trigger, pos, yaw, now, distance, back, elapsed):
         """~/save_map を頼む（返事は on_saved で受ける）。
