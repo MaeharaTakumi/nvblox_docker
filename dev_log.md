@@ -778,3 +778,6 @@ $$P^{STM}(t) = r(t)\,P^{run}_k + (1 - r(t))\,P^{LTM}_k, \qquad r(t) = e^{-(t - t
 - ③ の VRAM は再生開始から 77 s で 1,016、133 s で 1,052 MiB に増え、後は一定。① は 25 s ごろから 982 MiB で一定。
 - nvblox_node だけの使用率は、pmon がほとんどの時刻で「-」（値なし）、出た値も 0〜1 % で、数字にできない。GPU 全体の値にはデスクトップや VS Code などが入る。
 - ③ の再生中に項目 34 の合成（CPU だけ）を動かした。
+- VRAM の推移の図（`tools/plot_vram.py`。値は `maps/runs/vram_c1_c3_vox010.csv`）
+
+![VRAM の推移](dev_log_images/bldg10_vram_c1_c3.png)
