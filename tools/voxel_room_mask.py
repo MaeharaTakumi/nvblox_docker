@@ -4,10 +4,11 @@
 room_cloud_filter.py のように点群を部屋で除くと、戸口を通り抜けた光線（空きにする観測）も消え、戸口が占有のまま残る（dev_log.md の 33）。
 地図はすべての点群で作り、できたボクセルの方を部屋で切れば、戸口を空きにする観測が残る。
 使い方（コンテナの中。apt の python3-openvdb を使う）：
-  python3 voxel_room_mask.py <走行のフォルダ（除去なし）> <出力のフォルダ> [run（既定）|section]
+  python3 voxel_room_mask.py <走行のフォルダ（除去なし）> <出力のフォルダ> [run（既定）|section|save]
 残す範囲（どれも部屋を MARGIN_M の円で膨張したものの和。x, y で決め、z では切らない）：
   run     … 走行の全体でロボットのいた部屋
   section … その区間（前回の保存から今回の保存まで）でロボットのいた部屋
+  save    … 保存したときにロボットのいた部屋（部屋を移った区間では、移る前の部屋の更新は捨てる）
 出力：<出力のフォルダ>/voxels/NNNN.vdb と、合成に要る layers.yaml・patches/index.csv・trajectory.csv の写し
 """
 import csv
@@ -44,7 +45,8 @@ def main(run_dir, out_dir, scope='run'):
     masks, previous = {}, -np.inf
     times = {int(r['seq']): float(r['ros_time_s']) for r in read_index(run_dir)}
     for seq, path in find_saves(run_dir):
-        used = np.ones(len(t), bool) if scope == 'run' else (t > previous) & (t <= times[seq])
+        used = {'run': np.ones(len(t), bool), 'section': (t > previous) & (t <= times[seq]),
+                'save': np.arange(len(t)) == np.flatnonzero((t <= times[seq]) & (room != NO_ROOM))[-1]}[scope]
         previous = times[seq]
         rooms = sorted(set(room[used].tolist()) - {NO_ROOM})
         area = np.zeros(labels.shape, bool)
