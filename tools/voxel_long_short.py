@@ -1,23 +1,24 @@
 #!/usr/bin/env python3
-"""走行ごとの 3D ボクセルの地図（voxel_merge.py の voxel_map.vdb）を、長期・短期の占有の確率の地図に統合する（オフラインで動かす）。
+"""走行ごとの 3D ボクセルの地図（voxel_merge.py の voxel_map.vdb）を、長期・短期の占有率の地図に統合する（オフラインで動かす）。
 
 使い方（コンテナの中。apt の python3-openvdb を使う）：
   python3 voxel_long_short.py [<走行のフォルダ> ...] [--time <ROS の時刻 [s]>] [--out-dir <出力のフォルダ>]
   統合した地図が無ければ新しく作る。走行は時刻の順に統合し、統合済みの走行は飛ばす。走行を渡さなければ --time の地図だけを作り直す。
-更新（1 走行に 1 回、観測 z のあるボクセルだけ。定数は config/voxel_long_short.yaml）：
-  z   … 走行の log-odds L が z_min_abs_log_odds より大きければ 1、−z_min_abs_log_odds より小さければ 0。間と未観測は更新しない
-  t_z … その走行でボクセルに観測のある最後の保存の時刻（seen_seq）
-  初めて    ：P_STM ← z、t_last ← t_z（P_LTM は p0 のまま）
-  2 回目以降：r = exp(−(t_z − t_last) / tau_stm)
-              P_LTM ← [1 − a_ltm(1 − r)] P_LTM + a_ltm(1 − r) P_STM   （前の P_STM を使う）
-              P_STM ← a_stm r P_STM + (1 − a_stm r) z、t_last ← t_z
-使うとき：P_nav(t) = (1 − r) P_LTM + r P_STM、r = exp(−(t − t_last) / tau_stm)。未観測は p0。統合した地図には書き戻さない
+式（ボクセルごと。1 走行に 1 回、その走行で観測したボクセルだけ。定数は config/voxel_long_short.yaml）：
+  P_run_k … k 回目に観測した走行の占有率（走行の log-odds から作る。作り方は p_run）。|log-odds| ≤ min_abs_log_odds は未観測とみなす
+  t_k     … その走行でボクセルに観測のある最後の保存の時刻（seen_seq）。t_1 は最初の観測の時刻
+  k = 1：P_LTM_1 = P_run_1
+  k ≥ 2：g_k = (1 − exp(−(t_k − t_{k−1}) / tau_ltm)) / (1 − exp(−(t_k − t_1) / tau_ltm))
+         P_LTM_k = (1 − g_k) P_LTM_{k−1} + g_k (P_run_{k−1} + P_run_k) / 2
+  P_LTM は古い情報ほど弱めた占有率の時間平均で、観測と観測の間の区間を前後 2 回の平均で表したもの。
+  未観測のボクセルは値も時刻も変えず、k も増やさない。
+使うとき：P_STM(t) = r P_run_k + (1 − r) P_LTM_k、r = exp(−(t − t_k) / tau_stm)、t ≥ t_k。未観測は p0。統合した地図には書き戻さない
 出力（OUT_DIR。一時ファイルに書いてから置き換える）：
-  voxel_long_short.vdb … グリッド t_last・P_STM・P_LTM。t_last は基準の時刻（最初に統合した走行の最初の保存）からの経過 [s] で、
-                         背景値は −1。P_STM・P_LTM の背景値は p0。P_LTM は初めは p0 なので active にならない。観測の有無は t_last ≥ 0 で見る。
+  voxel_long_short.vdb … グリッド t_k・t_1・P_run（直近の 1 回分）・P_LTM。t_k・t_1 は基準の時刻（最初に統合した走行の最初の保存）
+                         からの経過 [s] で、背景値は −1。P_run・P_LTM の背景値は p0。観測の有無は t_k ≥ 0 で見る。
                          メタデータは frame・base_time_s（文字列）・config・runs（JSON の文字列）
-  voxel_nav.vdb        … グリッド P_nav（背景値 p0）。時刻 t は --time（省くと統合した最後の走行の最後の保存の時刻）
-  voxel_nav.ply        … 確認用。P_nav > 0.5 のボクセルの中心の点を高さで色分けしたもの
+  voxel_stm.vdb        … グリッド P_STM（背景値 p0）。時刻 t は --time（省くと統合した最後の走行の最後の保存の時刻）
+  voxel_stm.ply        … 確認用。P_STM > 0.5 のボクセルの中心の点を高さで色分けしたもの
 """
 import argparse
 import json
@@ -26,7 +27,7 @@ import os
 import numpy as np
 import yaml
 
-from nvblx_occupancy_to_2d import VOXEL_DTYPE, VOXELS_PER_SIDE
+from nvblx_occupancy_to_2d import VOXEL_DTYPE, VOXELS_PER_SIDE, to_probability
 from voxel_merge import MAP_NAME, write_ply
 from voxel_vdb import (LOG_ODDS_GRID, SEEN_SEQ_GRID, VDB_EXT, block_rows, grow, read_grids, read_header, voxel_centers,
                        write_vdb)
@@ -35,51 +36,54 @@ from voxel_vdb import (LOG_ODDS_GRID, SEEN_SEQ_GRID, VDB_EXT, block_rows, grow, 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir)
 CONFIG_YAML = os.path.join(ROOT, 'config', 'voxel_long_short.yaml')
 RUN_MAP = MAP_NAME + VDB_EXT               # 走行のフォルダの中の地図
+TO_P_RUN = {'probability': to_probability, 'binary': lambda log_odds: (log_odds > 0).astype(VOXEL_DTYPE)}   # p_run の名前 → log-odds を占有率にする関数
 
 # ---- 出力 ----
 OUT_DIR = os.path.join(ROOT, 'maps', 'global')
 GLOBAL_MAP = 'voxel_long_short.vdb'
-NAV_MAP = 'voxel_nav.vdb'
-NAV_PLY = 'voxel_nav.ply'
+STM_MAP = 'voxel_stm.vdb'
+STM_PLY = 'voxel_stm.ply'
 TEMP_PREFIX = 'tmp_'                       # 書いている間の名前の前に付ける（拡張子は .vdb の書き出しに要るので変えない）
-T_LAST_GRID, P_STM_GRID, P_LTM_GRID = GLOBAL_GRIDS = ('t_last', 'P_STM', 'P_LTM')   # t_last が観測の有無を決める
-NAV_GRID = 'P_nav'
-NEVER = -1.0                               # t_last の未観測の値
+T_K_GRID, T_1_GRID, P_RUN_GRID, P_LTM_GRID = GLOBAL_GRIDS = ('t_k', 't_1', 'P_run', 'P_LTM')   # t_k が観測の有無を決める
+P_STM_GRID = 'P_STM'
+NEVER = -1.0                               # t_k・t_1 の未観測の値
 OCCUPIED_P = 0.5                           # これより大きければ占有とみなす
 
 
-def decay(t, t_last, config):
-    """短期の記憶が残る割合 r を求める。入力：時刻・最後に観測した時刻 [s]（同じ基準）、定数。出力：r の配列（float64）。"""
-    return np.exp((t_last.astype(np.float64) - t) / config['tau_stm_s'])
+def load_config():
+    """定数を読み、時定数の範囲を確かめる。出力：定数（辞書）。"""
+    with open(CONFIG_YAML) as f:
+        config = yaml.safe_load(f)
+    if not config['tau_ltm_s'] > config['tau_stm_s'] > 0:
+        raise SystemExit(f"tau_ltm_s > tau_stm_s > 0 にしてください：{config['tau_ltm_s']}, {config['tau_stm_s']}")
+    return config
 
 
-def to_observation(log_odds, config):
-    """走行の log-odds を観測 z にする。入力：log-odds、定数。出力：z（1 = 占有、0 = 空き、NaN = 更新しない）。"""
-    limit = config['z_min_abs_log_odds']
-    return np.select([log_odds > limit, log_odds < -limit], [1.0, 0.0], np.nan)
+def to_p_run(log_odds, config):
+    """走行の log-odds を占有率にする。入力：log-odds、定数。出力：P_run（NaN は観測として扱わない）。"""
+    return np.where(np.abs(log_odds) > config['min_abs_log_odds'], TO_P_RUN[config['p_run']](log_odds), np.nan)
 
 
-def update(t_last, p_stm, p_ltm, z, t_z, config):
-    """1 回の観測で長期・短期の値を更新する。入力：今の t_last・P_STM・P_LTM、観測 z（NaN は更新しない）、観測の時刻 t_z [s]
-    （t_last と同じ基準。数か配列）、定数。出力：更新した (t_last, P_STM, P_LTM)（型は入力と同じ）。"""
-    seen, first = ~np.isnan(z), t_last < 0
-    r = decay(t_z, t_last, config)
-    to_ltm, keep_stm = config['a_ltm'] * (1 - r), config['a_stm'] * r
-    new_ltm = np.where(first, p_ltm, (1 - to_ltm) * p_ltm + to_ltm * p_stm)
-    new_stm = np.where(first, z, keep_stm * p_stm + (1 - keep_stm) * z)
-    return tuple(np.where(seen, new, old).astype(old.dtype) for new, old in ((t_z, t_last), (new_stm, p_stm), (new_ltm, p_ltm)))
+def update(t_prev, t_1, p_prev, p_ltm, p_run, t_k, config):
+    """1 回の観測で保存する値を更新する。入力：今の t_k・t_1・P_run・P_LTM、今回の占有率 p_run（NaN は更新しない）と観測の時刻 t_k [s]
+    （保存する時刻と同じ基準。数か配列）、定数。出力：更新した (t_k, t_1, P_run, P_LTM)（型は入力と同じ）。"""
+    seen, first, tau = ~np.isnan(p_run), t_prev < 0, config['tau_ltm_s']
+    # g：時間平均のうち前回から今回までの区間の割合（時刻の差は float64、1 − exp は桁落ちしない expm1 で計算する）
+    g = np.expm1((t_prev.astype(np.float64) - t_k) / tau) / np.expm1((t_1.astype(np.float64) - t_k) / tau)
+    new_ltm = np.where(first, p_run, (1 - g) * p_ltm + g * (p_prev.astype(np.float64) + p_run) / 2)
+    pairs = ((t_k, t_prev), (np.where(first, t_k, t_1), t_1), (p_run, p_prev), (new_ltm, p_ltm))
+    return tuple(np.where(seen, new, old).astype(old.dtype) for new, old in pairs)
 
 
-def navigation(t_last, p_stm, p_ltm, t, config):
-    """時刻 t に使う占有の確率を求める。入力：t_last・P_STM・P_LTM、時刻 t [s]（t_last と同じ基準）、定数。
-    出力：P_nav（未観測は p0）。"""
-    r = decay(t, t_last, config)
-    return np.where(t_last < 0, config['p0'], (1 - r) * p_ltm + r * p_stm).astype(p_stm.dtype)
+def short_term(t_k, p_run, p_ltm, t, config):
+    """時刻 t の短期の占有率を求める。入力：t_k・P_run・P_LTM、時刻 t [s]（t_k と同じ基準）、定数。出力：P_STM（未観測は p0）。"""
+    r = np.exp((t_k.astype(np.float64) - t) / config['tau_stm_s'])
+    return np.where(t_k < 0, config['p0'], r * p_run + (1 - r) * p_ltm).astype(p_run.dtype)
 
 
 def backgrounds(config):
     """グリッドごとの背景値（未観測の値）。入力：定数。出力：{グリッドの名前: 背景値} の辞書。"""
-    return {T_LAST_GRID: NEVER, P_STM_GRID: config['p0'], P_LTM_GRID: config['p0'], NAV_GRID: config['p0']}
+    return {T_K_GRID: NEVER, T_1_GRID: NEVER, P_RUN_GRID: config['p0'], P_LTM_GRID: config['p0'], P_STM_GRID: config['p0']}
 
 
 def load_run(run_dir):
@@ -126,19 +130,21 @@ def add_run(state, run):
     at = block_rows(state['rows'], run['blocks'])
     state['grids'] = {name: grow(values, len(state['rows']), fill[name]) for name, values in state['grids'].items()}
     old = [state['grids'][name][at] for name in GLOBAL_GRIDS]
-    # 保存の番号 → 基準の時刻からの経過 [s]（番号 0 = 観測なしは z が NaN なので使われない）
-    elapsed = np.zeros(run['saves'][-1]['seq'] + 1)
+    # 保存の番号 → 基準の時刻からの経過 [s]（番号 0 = 観測なしは NaN）
+    elapsed = np.full(run['saves'][-1]['seq'] + 1, np.nan)
     for save in run['saves']:
         elapsed[save['seq']] = save['ros_time_s'] - state['base_time_s']
-    z = to_observation(run['grids'][LOG_ODDS_GRID], config)
-    t_z = elapsed[run['grids'][SEEN_SEQ_GRID].astype(np.int64)]
-    print(f"{run['run']}: {np.count_nonzero(~np.isnan(z))} voxels with z", end='')
-    if state['runs']:                                   # 統合する前の短期の地図と今回の占有の重なり
-        both = (old[0] >= 0) & ~np.isnan(z)
-        before, now = both & (old[1] > OCCUPIED_P), both & (z == 1)
-        print(f', {np.count_nonzero(both)} seen before, occupied IoU with P_STM {(before & now).sum() / (before | now).sum():.4f}', end='')
+    p_run = to_p_run(run['grids'][LOG_ODDS_GRID], config)
+    t_k = elapsed[run['grids'][SEEN_SEQ_GRID].astype(np.int64)]
+    seen = ~np.isnan(p_run)
+    print(f"{run['run']}: {np.count_nonzero(seen)} voxels observed", end='')
+    if state['runs']:                                   # 前回までの直近の走行と今回の占有の重なり
+        t_prev, _, p_prev, _ = old
+        both = (t_prev >= 0) & seen
+        before, now = both & (p_prev > OCCUPIED_P), both & (p_run > OCCUPIED_P)
+        print(f', {np.count_nonzero(both)} seen before, occupied IoU with previous P_run {(before & now).sum() / (before | now).sum():.4f}', end='')
     print()
-    for name, values in zip(GLOBAL_GRIDS, update(*old, z, t_z, config)):
+    for name, values in zip(GLOBAL_GRIDS, update(*old, p_run, t_k, config)):
         state['grids'][name][at] = values
     state['runs'].append({'run': run['run'], 'robot': run['robot'], 'start_s': start, 'end_s': end})
 
@@ -159,16 +165,16 @@ def save_global(out_dir, state):
                                         backgrounds(state['config'])))
 
 
-def save_navigation(out_dir, state, time_s):
-    """時刻 time_s の P_nav を .vdb と .ply に書く。入力：出力のフォルダ、統合した地図、ROS の時刻 [s]。"""
-    config, blocks = state['config'], np.array(list(state['rows']))
-    p_nav = navigation(*(state['grids'][name] for name in GLOBAL_GRIDS), time_s - state['base_time_s'], config)
+def save_short_term(out_dir, state, time_s):
+    """時刻 time_s の P_STM を .vdb と .ply に書く。入力：出力のフォルダ、統合した地図、ROS の時刻 [s]。"""
+    config, grids, blocks = state['config'], state['grids'], np.array(list(state['rows']))
+    p_stm = short_term(grids[T_K_GRID], grids[P_RUN_GRID], grids[P_LTM_GRID], time_s - state['base_time_s'], config)
     metadata = {'frame': state['frame'], 'ros_time_s': repr(time_s), 'config': json.dumps(config)}
-    replace_file(os.path.join(out_dir, NAV_MAP),
-                 lambda path: write_vdb(path, {NAV_GRID: p_nav}, blocks, state['voxel_size'], metadata, backgrounds(config)))
-    occupied = p_nav > OCCUPIED_P
-    replace_file(os.path.join(out_dir, NAV_PLY), lambda path: write_ply(path, voxel_centers(blocks, occupied, state['voxel_size'])))
-    print(f'P_nav at {time_s!r}: {np.count_nonzero(occupied)} voxels > {OCCUPIED_P} -> {out_dir}/{NAV_MAP}, {NAV_PLY}')
+    replace_file(os.path.join(out_dir, STM_MAP),
+                 lambda path: write_vdb(path, {P_STM_GRID: p_stm}, blocks, state['voxel_size'], metadata, backgrounds(config)))
+    occupied = p_stm > OCCUPIED_P
+    replace_file(os.path.join(out_dir, STM_PLY), lambda path: write_ply(path, voxel_centers(blocks, occupied, state['voxel_size'])))
+    print(f'P_STM at {time_s!r}: {np.count_nonzero(occupied)} voxels > {OCCUPIED_P} -> {out_dir}/{STM_MAP}, {STM_PLY}')
 
 
 def main():
@@ -178,8 +184,7 @@ def main():
     parser.add_argument('--time', type=float)
     parser.add_argument('--out-dir', default=OUT_DIR)
     args = parser.parse_args()
-    with open(CONFIG_YAML) as f:
-        config = yaml.safe_load(f)
+    config = load_config()
     path = os.path.join(args.out_dir, GLOBAL_MAP)
     runs = sorted(map(load_run, args.run_dirs), key=lambda run: run['saves'][0]['ros_time_s'])
     state = load_global(path, config) if os.path.exists(path) else new_global(runs[0], config)
@@ -194,7 +199,7 @@ def main():
         raise SystemExit(f"--time {time_s} は統合した最後の時刻 {state['runs'][-1]['end_s']} より前です")
     os.makedirs(args.out_dir, exist_ok=True)
     save_global(args.out_dir, state)
-    save_navigation(args.out_dir, state, time_s)
+    save_short_term(args.out_dir, state, time_s)
 
 
 if __name__ == '__main__':
