@@ -9,8 +9,9 @@
   t_k     … その走行でボクセルに観測のある最後の保存の時刻（seen_seq）。t_1 は最初の観測の時刻
   k = 1：P_LTM_1 = P_run_1
   k ≥ 2：g_k = (1 − exp(−(t_k − t_{k−1}) / tau_ltm)) / (1 − exp(−(t_k − t_1) / tau_ltm))
-         P_LTM_k = (1 − g_k) P_LTM_{k−1} + g_k (P_run_{k−1} + P_run_k) / 2
-  P_LTM は古い情報ほど弱めた占有率の時間平均で、観測と観測の間の区間を前後 2 回の平均で表したもの。
+         w_k = 1 / a_k − 1 / (exp(a_k) − 1)、a_k = (t_k − t_{k−1}) / tau_ltm
+         P_LTM_k = (1 − g_k) P_LTM_{k−1} + g_k (w_k P_run_{k−1} + (1 − w_k) P_run_k)
+  P_LTM は古い情報ほど指数的に弱めた占有率の時間平均で、観測と観測の間の占有率を前後 2 回の値の直線で補間したもの。
   未観測のボクセルは値も時刻も変えず、k も増やさない。
 使うとき：P_STM(t) = r P_run_k + (1 − r) P_LTM_k、r = exp(−(t − t_k) / tau_stm)、t ≥ t_k。未観測は p0。統合した地図には書き戻さない
 出力（OUT_DIR。一時ファイルに書いてから置き換える）：
@@ -70,7 +71,10 @@ def update(t_prev, t_1, p_prev, p_ltm, p_run, t_k, config):
     seen, first, tau = ~np.isnan(p_run), t_prev < 0, config['tau_ltm_s']
     # g：時間平均のうち前回から今回までの区間の割合（時刻の差は float64、1 − exp は桁落ちしない expm1 で計算する）
     g = np.expm1((t_prev.astype(np.float64) - t_k) / tau) / np.expm1((t_1.astype(np.float64) - t_k) / tau)
-    new_ltm = np.where(first, p_run, (1 - g) * p_ltm + g * (p_prev.astype(np.float64) + p_run) / 2)
+    # w：前回から今回までの区間の平均のうち、前回の占有率の割合（間隔が短いと 1/2 に近づく）
+    a = (t_k - t_prev.astype(np.float64)) / tau
+    w = 1 / a - 1 / np.expm1(a)
+    new_ltm = np.where(first, p_run, (1 - g) * p_ltm + g * (w * p_prev + (1 - w) * p_run))
     pairs = ((t_k, t_prev), (np.where(first, t_k, t_1), t_1), (p_run, p_prev), (new_ltm, p_ltm))
     return tuple(np.where(seen, new, old).astype(old.dtype) for new, old in pairs)
 
