@@ -1,5 +1,5 @@
 # room_cloud_filter（tools/room_cloud_filter.py）の確かめ用：部屋番号の格子地図・元の点群・残した点群・今の部屋の膨張した範囲を重ねて上から見る。
-# 起動（コンテナの中）：rviz2 -d /root/nvblox/config/rviz/room_cloud_filter.rviz --ros-args -p use_sim_time:=true
+# 起動（コンテナの中）：rviz2 -d /home/ubuntu/nvblox/config/rviz/room_cloud_filter.rviz --ros-args -p use_sim_time:=true
 Panels:
   - Class: rviz_common/Displays
     Help Height: 0

@@ -9,7 +9,7 @@ D = 10 m・r = 10 m なので R = 20 m（nvblox_config.py の引数 map_clearing
 使うのは占有（mapping_type: static_occupancy）の層。パッチ（occupancy_patch.py）は全体地図の合成（patch_merge.py。送り先のサーバーで
 オフラインで動かす）の入力で、層（config/map_layers.yaml の z の範囲）ごと・マスごとの占有と空きのボクセルの数・占有の確率の最大と、保存の時刻を持つ。
 使い方（コンテナの中。bag では use_sim_time:=true で、時間は bag の時刻で測る）：
-  python3 /root/nvblox/tools/map_saver.py --ros-args -p use_sim_time:=true [-p distance_m:=10.0 …]（パラメータは PARAMS）
+  python3 /home/ubuntu/nvblox/tools/map_saver.py --ros-args -p use_sim_time:=true [-p distance_m:=10.0 …]（パラメータは PARAMS）
 走行の終わりなど、きっかけが起きない所の地図を残すときは、サービス ~/save_now（std_srvs/Trigger）で今の地図を保存する（きっかけは manual）。
 check_period_s ごとに map → robot_frame の TF（最新）を引き、起動して最初に TF が引けた位置・時刻を「前回」とする。
 折り返し：前回の保存から最も遠くまで行った点から turnback_m 戻ったら保存する。前回の保存からの距離だけでは、通路の端で
@@ -56,8 +56,8 @@ PARAMS = {
     'robot_frame': 'base_link',           # ロボットのフレーム（nvblox の map_clearing_frame_id と同じにする）
     'robot_name': 'robot',                # パッチに書くロボットの名前（仮）
     'save_service': '/nvblox_node/save_map',
-    'layers_yaml': '/root/nvblox/config/map_layers.yaml',   # 層の定義
-    'save_dir': '/root/nvblox/maps/runs',   # この下に起動ごとのフォルダを作る
+    'layers_yaml': '/home/ubuntu/nvblox/config/map_layers.yaml',   # 層の定義
+    'save_dir': '/home/ubuntu/nvblox/maps/runs',   # この下に起動ごとのフォルダを作る
 }
 
 # ---- 定数 ----

@@ -1,8 +1,8 @@
 #!/bin/bash
-# bag を再生して nvblox で地図を作り、1 回ごとのフォルダ /root/nvblox/maps/runs/<年_月日_時分>/ に保存する（コンテナの中で使う）。
+# bag を再生して nvblox で地図を作り、1 回ごとのフォルダ /home/ubuntu/nvblox/maps/runs/<年_月日_時分>/ に保存する（コンテナの中で使う）。
 # 使い方：nvblox_record.sh <場所> <bag のフォルダ> [倍速（既定 1.0）] [rviz（true（既定）|false）] [引数 …]
-#   例：nvblox_record.sh bldg10_bag /root/data/10号館通路1周/rosbag2_2026_12_01-14_50_53
-#   例：nvblox_record.sh bldg10_bag /root/data/10号館通路1周/rosbag2_2026_12_01-14_50_53 1.0 false mapping_type:=static_occupancy
+#   例：nvblox_record.sh bldg10_bag /home/ubuntu/data/10号館通路1周/rosbag2_2026_12_01-14_50_53
+#   例：nvblox_record.sh bldg10_bag /home/ubuntu/data/10号館通路1周/rosbag2_2026_12_01-14_50_53 1.0 false mapping_type:=static_occupancy
 #   場所は config/nvblox/sites/<場所>.yaml。引数（mapping_type:=・voxel_size:=・sensors:=・view:=・mesh:=）と設定の重ね方は
 #   config/nvblox_config.py の先頭（nvblox.launch.py と同じものを使う）。
 # 先に nvblox_bag_env（domain 10・SHM）をしておく。nvblox_node は nsys（Nsight Systems）の下で動かし、計算時間を記録する。
@@ -22,11 +22,11 @@
 set -u
 
 # ---------- 定数 ----------
-CONFIG=/root/nvblox/config
+CONFIG=/home/ubuntu/nvblox/config
 CONFIG_PY=${CONFIG}/nvblox_config.py    # 設定の重ね方（nvblox.launch.py と同じ）
 PARAM_DIR=${CONFIG}/nvblox
-RUNS_DIR=/root/nvblox/maps/runs
-TOOLS=/root/nvblox/tools
+RUNS_DIR=/home/ubuntu/nvblox/maps/runs
+TOOLS=/home/ubuntu/nvblox/tools
 NODE_NAME=nvblox_node                   # nvblox_config.py の NODE_NAME と同じ
 CLOCK_HZ=100                            # ros2 bag play --clock の周期
 SETTLE_S=3                              # bag が終わってから保存するまで待つ [s]

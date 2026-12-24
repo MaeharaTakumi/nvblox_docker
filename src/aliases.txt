@@ -4,7 +4,7 @@ alias reload='exec $SHELL -l'
 #=========================nvblox=============================
 # 設定（launch・param・rviz）の場所。ホストの Docker/nvblox/config を割り当てたもの
 # 設定の yaml は config/nvblox/（mode・rates・mapper・publish・sensor と sensors/<センサ>・sites/<場所>）。重ね方と引数は config/nvblox_config.py の先頭
-NVBLOX_CONFIG=/root/nvblox/config
+NVBLOX_CONFIG=/home/ubuntu/nvblox/config
 
 # 場所（config/nvblox/sites/<場所>.yaml）があるか確かめる。入力：場所の名前。出力：無ければエラーを表示して 1
 nvblox_site_check() {
@@ -41,38 +41,38 @@ nvblox_params() {
 # 使い方（端末ごとに）：
 #   1. nvblox_bag_env               … この端末を domain 10・SHM にする
 #   2. nvblox yc_bag                … nvblox_node と rviz2（設定は config/nvblox/。ボクセル 0.1 m なら nvblox yc_bag true voxel_size:=0.1）
-#   3. nvblox_mesh_rec <名前>        … メッシュを /root/nvblox/maps/<名前>.ply に記録（Ctrl+C で書いて終わる。5 分ごとにも書く）
-#   4. ros2 bag play /root/data/<bag のフォルダ> --clock 100
-#   5. nvblox_save_map <名前>       … TSDF・ESDF などの層を /root/nvblox/maps/<名前>.nvblx に保存（メッシュは入らない）
+#   3. nvblox_mesh_rec <名前>        … メッシュを /home/ubuntu/nvblox/maps/<名前>.ply に記録（Ctrl+C で書いて終わる。5 分ごとにも書く）
+#   4. ros2 bag play /home/ubuntu/data/<bag のフォルダ> --clock 100
+#   5. nvblox_save_map <名前>       … TSDF・ESDF などの層を /home/ubuntu/nvblox/maps/<名前>.nvblx に保存（メッシュは入らない）
 # 保存した地図を見るには：nvblox <場所> → nvblox_load_map <名前> → ros2 bag play <bag> --clock 100 --topics /tf /tf_static（時刻と TF だけ流す）
 # nvblox_node の ~/save_ply は大きな地図で GPU のメモリが足りず落ちるので使わない。
 nvblox_bag_env() {
   export ROS_DOMAIN_ID=${1:-10}
-  export FASTRTPS_DEFAULT_PROFILES_FILE=/root/fastdds_localhost_shm.xml
+  export FASTRTPS_DEFAULT_PROFILES_FILE=/home/ubuntu/fastdds_localhost_shm.xml
   echo "ROS_DOMAIN_ID=${ROS_DOMAIN_ID}, FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE}"
 }
 
 # メッシュ（~/mesh）を CPU で受けて PLY に書く。nvblox_mesh_rec <名前>。途中で書くには別の端末で touch /tmp/mesh_save
 nvblox_mesh_rec() {
   [ -n "$1" ] || { echo "Usage: nvblox_mesh_rec <name>"; return 1; }
-  python3 /root/nvblox/tools/mesh_recorder.py "/root/nvblox/maps/$1.ply"
+  python3 /home/ubuntu/nvblox/tools/mesh_recorder.py "/home/ubuntu/nvblox/maps/$1.ply"
 }
 
-# nvblox_node の地図（TSDF・ESDF・占有・色などの層）を .nvblx に保存する。nvblox_save_map <名前>（/root/nvblox/maps/<名前>.nvblx）
+# nvblox_node の地図（TSDF・ESDF・占有・色などの層）を .nvblx に保存する。nvblox_save_map <名前>（/home/ubuntu/nvblox/maps/<名前>.nvblx）
 # 層をそのまま書くだけで、~/save_ply のようにメッシュを作り直さない（nvblox の Mapper::saveLayerCake）
 nvblox_save_map() {
   [ -n "$1" ] || { echo "Usage: nvblox_save_map <name>"; return 1; }
-  ros2 service call /nvblox_node/save_map nvblox_msgs/srv/FilePath "{file_path: /root/nvblox/maps/$1.nvblx}"
+  ros2 service call /nvblox_node/save_map nvblox_msgs/srv/FilePath "{file_path: /home/ubuntu/nvblox/maps/$1.nvblx}"
 }
 
 # .nvblx を nvblox_node に読み込む。nvblox_load_map <名前>。読み込むと地図全体のメッシュを作り直す（Mapper::loadMap）ので、大きな地図では GPU のメモリに注意
 nvblox_load_map() {
   [ -n "$1" ] || { echo "Usage: nvblox_load_map <name>"; return 1; }
-  ros2 service call /nvblox_node/load_map nvblox_msgs/srv/FilePath "{file_path: /root/nvblox/maps/$1.nvblx}"
+  ros2 service call /nvblox_node/load_map nvblox_msgs/srv/FilePath "{file_path: /home/ubuntu/nvblox/maps/$1.nvblx}"
 }
 
-# bag を再生して地図を作り、/root/nvblox/maps/runs/<年_月日_時分>/ に地図（map.nvblx）・計算時間（CSV・集計）・設定（params.yaml など）を保存する。
+# bag を再生して地図を作り、/home/ubuntu/nvblox/maps/runs/<年_月日_時分>/ に地図（map.nvblx）・計算時間（CSV・集計）・設定（params.yaml など）を保存する。
 # nvblox_record <場所> <bag のフォルダ> [倍速（既定 1.0）] [rviz（true|false）] [引数 …]。先に nvblox_bag_env をしておく。中身は tools/nvblox_record.sh の先頭
 nvblox_record() {
-  bash /root/nvblox/tools/nvblox_record.sh "$@"
+  bash /home/ubuntu/nvblox/tools/nvblox_record.sh "$@"
 }

@@ -3,7 +3,7 @@
 
 部屋番号の格子地図（tools/room_segmentation.py の出力。16 bit の PNG と yaml。膨張していない）を起動時に 1 回だけ読む。
 使い方（コンテナの中。bag では nvblox_bag_env の後で、/clock に合わせる）：
-  python3 /root/nvblox/tools/room_cloud_filter.py --ros-args -p use_sim_time:=true [-p margin_m:=0.25 …]（パラメータは PARAMS）
+  python3 /home/ubuntu/nvblox/tools/room_cloud_filter.py --ros-args -p use_sim_time:=true [-p margin_m:=0.25 …]（パラメータは PARAMS）
 フレームごとの処理：
   1. 点群を待ち行列に入れ、点群の時刻の map → 点群のフレーム（LiDAR）の TF が引けるものから古い順に処理する。
      待ち行列が queue_length 個を超えたら、いちばん古い点群を捨てる（nvblox の maximum_input_queue_length と同じ考え）
@@ -41,7 +41,7 @@ from tf2_ros import Buffer, TransformListener
 
 # ---- ROS のパラメータ（名前 → 既定値） ----
 PARAMS = {
-    'rooms_yaml': '/root/nvblox/maps/BIM/10B4F_BIM/rooms/10B4F_BIM_rooms.yaml',   # room_segmentation.py の yaml
+    'rooms_yaml': '/home/ubuntu/nvblox/maps/BIM/10B4F_BIM/rooms/10B4F_BIM_rooms.yaml',   # room_segmentation.py の yaml
     'margin_m': 0.25,                     # 部屋を膨張する量 [m]（壁の厚み＋自己位置のずれ）
     'input_topic': '/velodyne_points',    # 入力の点群
     'output_topic': '/room_filtered_points',   # 残した点群

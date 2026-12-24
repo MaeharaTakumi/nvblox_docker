@@ -32,7 +32,7 @@ import sys
 import yaml
 
 # ---------- 定数 ----------
-CONFIG_DIR = os.path.dirname(os.path.realpath(__file__))     # このファイルの場所（/root/nvblox/config）
+CONFIG_DIR = os.path.dirname(os.path.realpath(__file__))     # このファイルの場所（/home/ubuntu/nvblox/config）
 PARAM_DIR = os.path.join(CONFIG_DIR, 'nvblox')                # 設定の yaml の場所
 BASE_FILES = ('mode.yaml', 'rates.yaml', 'mapper.yaml', 'publish.yaml', 'sensor.yaml')   # 最初に重ねる順
 SENSOR_DIR = os.path.join(PARAM_DIR, 'sensors')

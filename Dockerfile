@@ -56,8 +56,20 @@ RUN apt-mark unhold libcublas-13-2 && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
+# ---------- 実行ユーザー（Gazebo_JT128 の Dockerfile と同じ） ----------
+# root で動かすと共有メモリのファイルが root の所有になり、ホストや一般ユーザーのコンテナの ROS 2 と SHM で通信できない。
+# ベースのイメージにある ubuntu（UID/GID 1000）を、ホストのユーザーの UID/GID に合わせて使う
+ARG USER_UID=1000
+ARG USER_GID=1000
+RUN if [ "${USER_GID}" != "1000" ]; then groupmod -o -g "${USER_GID}" ubuntu; fi && \
+    if [ "${USER_UID}" != "1000" ]; then usermod -o -u "${USER_UID}" -g "${USER_GID}" ubuntu; fi && \
+    mkdir -p /home/ubuntu/nvblox && \
+    chown -R ubuntu:ubuntu /home/ubuntu
+USER ubuntu
+WORKDIR /home/ubuntu/nvblox
+
 # ---------- bashrc（localization の Dockerfile と同じ形を Jazzy に直したもの。ros2_ws は無いので install/setup.bash は読まない） ----------
-RUN cat >> ~/.bashrc <<'EOF'
+RUN cat >> /home/ubuntu/.bashrc <<'EOF'
 source /opt/ros/jazzy/setup.bash
 export ROS_DOMAIN_ID=11
 
@@ -68,13 +80,14 @@ export ROS_DOMAIN_ID=11
 # unset RMW_IMPLEMENTATION FASTRTPS_DEFAULT_PROFILES_FILE ROS_AUTOMATIC_DISCOVERY_RANGE
 # --- Gazebo（同じ PC 内だけで通信し、LAN には出ない） ---
 export RMW_IMPLEMENTATION=rmw_fastrtps_cpp
-export FASTRTPS_DEFAULT_PROFILES_FILE=/root/fastdds_localhost.xml
-# 探索の範囲は fastdds_localhost.xml で 127.0.0.1 に限る。LOCALHOST にすると rmw が通信の方式を変えるので SUBNET（既定）のままにする
+export FASTRTPS_DEFAULT_PROFILES_FILE=/home/ubuntu/fastdds_localhost_shm.xml
+# 探索の範囲は fastdds_localhost_shm.xml で 127.0.0.1 に限る。LOCALHOST にすると rmw が通信の方式を変えるので SUBNET（既定）のままにする
 export ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
 unset FASTDDS_BUILTIN_TRANSPORTS ROS_LOCALHOST_ONLY
 EOF
 
-COPY src/aliases.txt /root/.bash_aliases
-COPY src/fastdds_localhost.xml /root/fastdds_localhost.xml
+COPY --chown=ubuntu:ubuntu src/aliases.txt /home/ubuntu/.bash_aliases
+# 既定は SHM も使う方。fastdds_localhost.xml（UDP だけ）は比べるときのために残す
+COPY --chown=ubuntu:ubuntu src/fastdds_localhost.xml src/fastdds_localhost_shm.xml /home/ubuntu/
 # この README（コマンドの一覧など）をコンテナの中でも読めるようにする
-COPY README.md /root/nvblox/README.md
+COPY --chown=ubuntu:ubuntu README.md /home/ubuntu/nvblox/README.md

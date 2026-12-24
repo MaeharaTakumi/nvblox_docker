@@ -9,8 +9,8 @@
 set -u
 
 # ---------- 定数 ----------
-CONFIG_PY=/root/nvblox/config/nvblox_config.py
-TOOLS=/root/nvblox/tools
+CONFIG_PY=/home/ubuntu/nvblox/config/nvblox_config.py
+TOOLS=/home/ubuntu/nvblox/tools
 SITE=bldg10_bag
 RADIUS_M=20.0            # 離れたボクセルの削除の半径（map_saver.py の先頭の R ≥ D + r）
 NO_CLEARING_M=-1.0       # 削除しない

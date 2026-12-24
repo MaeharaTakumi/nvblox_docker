@@ -874,3 +874,20 @@ $$P^{STM}(t) = r(t)\,P^{run}_k + \bigl(1 - r(t)\bigr)\,P^{LTM}_k, \qquad r(t) = 
   | どちらかで観測 | 0.9844 | 0.9787 |
 
 - 両方で観測の値は `np.corrcoef` で計算したものと一致した。
+
+### 39. コンテナを root から一般ユーザーに変え、共有メモリ（SHM）を既定にする（ユーザー指示）
+
+- 目的：Gazebo_JT128 のコンテナの設定（コミット 5fb5f34。共有メモリ・実行ユーザー）を nvblox にも入れる。SHM のファイルは作った側の UID の所有・0644 になるので、UID が違うと通信できない（Gazebo_JT128 の README）。
+- 変えたこと：
+  - 実行ユーザーを `ubuntu`（UID/GID はビルド引数 `HOST_UID`・`HOST_GID`、既定 1000）にし、`/root/…` を `/home/ubuntu/…` にした（compose・Dockerfile・aliases.txt・tools・config の説明）。
+  - DDS の既定を `fastdds_localhost.xml`（UDP だけ）から `fastdds_localhost_shm.xml` にし、セグメントを 16 → 32 MB にした。探索は 127.0.0.1 の UDP のまま（`SUBNET`）。
+  - ROS 2 の環境変数を compose にも書いた（`docker exec` の単発コマンドでも効く）。`privileged: true` を外した。
+  - `maps/` などの root 所有の 2,052 個を UID 1000 に変え、ホストの `/dev/shm` に残っていた使われていない root 所有の Fast DDS のファイルを消した。
+- 確かめたこと（作業ブランチ BIM-voxel3d のイメージ）：
+  - bag（10 号館、30 s から）：コンテナ内で 397 / 397 個、ホストの ROS 2 で 10 秒分 199 個を連続で受信（最大の間隔 0.05 s）。
+  - `jt128_sim`（UID 1000）の `/jt128_points`（1.84 MB、20 Hz）を domain 11 の既定のまま受信：13.77 s で 277 個、最大の間隔 0.05 s（欠落なし）。
+  - `nvblox_record bldg10_bag`（run 2026_1224_1911）：地図・CSV を保存できた。同じ設定の 2026_1217_1702 と比べ、`params_dump.yaml` は同じ、積分 5417（前 5423）回、点群 1 回 1.102（前 1.135）ms。
+  - RViz2 が起動する。nsys は「CPU profiling は使えない」と警告するが、使っている `-t cuda,nvtx` の CSV は出る。
+- 注意：
+  - 他の root のコンテナと SHM で通信すると届かない可能性がある（octomap の `octomap_bag_env` と同じ domain で動かすとき。試していない）。`20261002`・`test` は UDP だけの設定。これらとの通信は止まっているので試していない。
+  - 戻すとき用に前のイメージを `nvblox_maehara:root_20261224` として残した。
