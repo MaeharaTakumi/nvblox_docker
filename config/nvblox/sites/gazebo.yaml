@@ -1,5 +1,5 @@
 # 場所 gazebo：Gazebo（コンテナ 20261002）の走行と自己位置推定（コンテナ test）から地図を作る。TF は EKF の map -> base_footprint。
-# 起動：nvblox gazebo（ros2 launch /root/nvblox/config/nvblox.launch.py site:=gazebo）
+# 起動：nvblox gazebo（ros2 launch /home/ubuntu/nvblox/config/nvblox.launch.py site:=gazebo）
 
 # launch と nvblox_record.sh だけが読む節（この名前のノードは無いので nvblox_node・rviz2 には効かない）
 nvblox_launch:

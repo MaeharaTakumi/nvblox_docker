@@ -1,6 +1,6 @@
 """nvblox で地図を作って表示する（nvblox_node と rviz2）。
 
-起動：ros2 launch /root/nvblox/config/nvblox.launch.py site:=<場所> [rviz:=true|false] [mapping_type:=…] [voxel_size:=…] [sensors:=…] [view:=robot|map] [mesh:=true|false]
+起動：ros2 launch /home/ubuntu/nvblox/config/nvblox.launch.py site:=<場所> [rviz:=true|false] [mapping_type:=…] [voxel_size:=…] [sensors:=…] [view:=robot|map] [mesh:=true|false]
   site ：場所（config/nvblox/sites/<site>.yaml。既定 gazebo）。
   rviz ：rviz2 を起動するか（既定 true）。
   ほかの引数と、設定の yaml の重ね方は nvblox_config.py の先頭（tools/nvblox_record.sh も同じものを使う）。
@@ -18,7 +18,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 # ---------- 定数 ----------
-CONFIG_DIR = os.path.dirname(os.path.realpath(__file__))   # このファイルの場所（/root/nvblox/config）
+CONFIG_DIR = os.path.dirname(os.path.realpath(__file__))   # このファイルの場所（/home/ubuntu/nvblox/config）
 sys.path.insert(0, CONFIG_DIR)
 import nvblox_config  # noqa: E402  設定の重ね方（このファイルと同じフォルダ）
 

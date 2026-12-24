@@ -1,37 +1,42 @@
-# docker run -itd --ipc=host --gpus=all --env="NVIDIA_DRIVER_CAPABILITIES=all" --net host --privileged \
-#   -e DISPLAY=unix${DISPLAY} -e NVIDIA_VISIBLE_DEVICES=0 -v /tmp/.X11-unix:/tmp/.X11-unix \
-#   -v $(pwd)/config:/root/nvblox/config \
-#   --name nvblox nvblox_maehara:latest
-# と同じ設定（localization の docker-compose.yml と同じ）
+# nvblox のコンテナ。共有メモリ（SHM）・実行ユーザーの設定は Gazebo_JT128 の docker-compose.yml にならう
+# 中のプロセスは root ではなく ubuntu（UID/GID はホストに合わせる）で動く。管理者の作業は docker compose exec -u root nvblox bash
 name: nvblox_maehara
 services:
   nvblox:
     build:
       context: .
+      # コンテナ内のユーザーの UID/GID（ホストが 1000 以外なら HOST_UID / HOST_GID を指定してビルドする）
+      args:
+        USER_UID: ${HOST_UID:-1000}
+        USER_GID: ${HOST_GID:-1000}
     image: nvblox_maehara:latest
     container_name: nvblox
     stdin_open: true
     tty: true
     ipc: host
     network_mode: host
-    privileged: true
     environment:
       - DISPLAY=unix${DISPLAY}
       - NVIDIA_VISIBLE_DEVICES=0
       - NVIDIA_DRIVER_CAPABILITIES=all
+      # bashrc を読まない起動（docker exec の単発コマンドなど）でも同じ通信設定にする（bashrc と同じ値）
+      - ROS_DOMAIN_ID=11
+      - RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+      - ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
+      - FASTRTPS_DEFAULT_PROFILES_FILE=/home/ubuntu/fastdds_localhost_shm.xml
     volumes:
       - /tmp/.X11-unix:/tmp/.X11-unix
       # launch・パラメータ・RViz の設定はホストの config/ を使う（ホストで直せば、起動し直すだけで反映される）
-      - ./config:/root/nvblox/config
+      - ./config:/home/ubuntu/nvblox/config
       # 作ったメッシュ（PLY）の置き場所と、bag から地図を作るときの道具（mesh_recorder.py）
-      - ./maps:/root/nvblox/maps
-      - ./tools:/root/nvblox/tools
+      - ./maps:/home/ubuntu/nvblox/maps
+      - ./tools:/home/ubuntu/nvblox/tools
       # 共有メモリ（SHM）も使う Fast DDS の設定。bag の点群（約 320 KB）は UDP だけだと受信バッファ（net.core.rmem_max）から溢れて落ちる（dev_log.md の 9）
-      - ./src/fastdds_localhost_shm.xml:/root/fastdds_localhost_shm.xml:ro
+      - ./src/fastdds_localhost_shm.xml:/home/ubuntu/fastdds_localhost_shm.xml:ro
       # aliases.txt はイメージにも入れているが、作り直さずに直せるよう割り当てる
-      - ./src/aliases.txt:/root/.bash_aliases:ro
+      - ./src/aliases.txt:/home/ubuntu/.bash_aliases:ro
       # 実験データ（rosbag）。読み取り専用
-      - /home/student/Documents/Research/実験データ:/root/data:ro
+      - /home/student/Documents/Research/実験データ:/home/ubuntu/data:ro
     deploy:
       resources:
         reservations:
