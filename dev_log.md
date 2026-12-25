@@ -516,3 +516,285 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
 - 注意：
   - 他の root のコンテナと SHM で通信すると届かない可能性がある（octomap の `octomap_bag_env` と同じ domain で動かすとき。試していない）。`20261002`・`test` は UDP だけの設定。これらとの通信は止まっているので試していない。
   - 戻すとき用に前のイメージを `nvblox_maehara:root_20261224` として残した。
+
+## 2026-12-13〜14（ブランチ `claude/project-thread-041lkl` から取り込み）
+
+- 項目 30〜36 は別のブランチで書いたものを 2026-12-25 に取り込んだ。元の番号は 30〜34 が `041lkl` の 14〜18、35・36 が `t8scgo` の 27・28（本文の番号の参照も振り直した。コミットの説明文にある番号は元のまま）。
+- 本文の「今の設定」「このリポジトリの設定」は書いた時点のもの。場所ごとの `config/param/*/params.yaml` と 4 つの RViz の設定は、項目 27 で `config/nvblox/` と `config/rviz/nvblox.rviz` にまとめた。
+
+### 30. ESDF の地面の扱い・ボクセル系の出力・`save_map`/`load_map` をソースで確かめる（ユーザーの質問）
+
+- 読んだソース：`isaac_ros_nvblox` のタグ `v4.6-0`（Dockerfile の apt `release-4.6` に合わせた）と、そのサブモジュール `nvblox_core`（commit `24eee49`）。
+  以下 `nvblox/…` は nvblox_core、`nvblox_ros/…` は isaac_ros_nvblox の中のパス。**コンテナに入っている deb の版とこのタグが同じかは確かめていない。**
+  設定は `config/param/{gazebo,yc_bag,yc_bag_vox01}/params.yaml`（ESDF の設定は 3 つとも同じ）。実験はしていない（ソースを読んだだけ）。
+
+#### 30.1 ESDF は地面をどう扱うか
+
+- 結論：**地面を地面として見分ける処理は無い**。今の設定（`esdf_mode: 2d`、`experimental_use_ground_plane_estimation: false`）では、
+  **`global_frame`（map）の $z$ が `esdf_slice_min_height`〜`esdf_slice_max_height`（0.0〜1.0 m）にある面だけを障害物に使う**。地面がこの範囲の下にあれば無視され、範囲に入れば障害物になる。
+- 処理の流れ：
+  - 地面の推定を使わないので平面は渡されず（`nvblox/src/mapper/multi_mapper.cpp:160-168`）、2D の ESDF は `updateEsdfSlice` に平面なしで入る（同 `:222-223`）。
+  - 平面なしの断面は「$z$ 一定の帯」：`z_min = esdf_slice_min_height`、`z_max = esdf_slice_max_height`、出力の高さ `esdf_slice_height`（`nvblox/src/integrators/esdf_integrator.cu:347-353`）。
+    帯の端は floor でボクセルの番号にする（`nvblox/include/nvblox/core/internal/impl/indexing_impl.h:105-115`）。$z_{min}=0$ なら $[0, v)$ のボクセル（$v$ はボクセルの大きさ）から入り、$z<0$ は入らない。
+  - 各 $(x, y)$ の列で、帯の中の観測済み（重み $\ge$ `esdf_integrator_min_weight`）のボクセルの TSDF の最小値をとる（`esdf_integrator.cu:955-967`、最小は `:145`）。
+
+    $$d_{\min}(x,y) = \min_{z_{min} \le z \le z_{max}} d(x,y,z)$$
+
+  - $d_{\min} \le 0$ なら「内部」（`:445-446`、`:125`）、さらに $|d_{\min}| \le$ `esdf_integrator_max_site_distance_vox` × $v$ なら「表面（site）」（`:450-453`、`:129`）。
+    ESDF はこの表面からの距離で、内部は負の距離になる（`nvblox/src/integrators/esdf_slicer.cu:62-67`）。
+  - つまり**帯の中に 1 つでも $d \le 0$（面の裏側）のボクセルがある列は障害物**になる。地面は上から見ると、地面より上が $d>0$、地面の下が $d<0$。
+    地面の高さを $h$ とすると、帯の一番下のボクセルが地面の下に入る（おおよそ $h > z_{min} + v/2$）ときに地面が障害物になる（ボクセルの中心で TSDF を持つと仮定した見積もり。中心で持つことは該当行を確認していない）。
+- このリポジトリの設定に当てはめると（推論。動かしては確かめていない）：
+  - **Gazebo**：床が map の $z \approx 12.3$ m（項目 3）なので、帯 0〜1 m には何も無く、**2D の ESDF は全部が未観測（未知）になるはず**。
+  - **YC の bag**：メッシュの範囲が $z$ −3.5〜10 m（項目 9）で、地面の高さが場所で変わる。地面が map の 0〜1 m（vox0.05 では約 0.025 m 以上）にある所では、**地面が障害物になる**はず。
+  - 使うには、帯を「地面より上・車体の高さまで」に合わせる（例：地面 $h$ に対し `esdf_slice_min_height` を $h + 0.1$ 程度）必要があるが、地面の高さが場所で変わると $z$ 一定の帯では合わない。
+- 地面の推定（実験的）を有効にした場合：TSDF から平面を推定し（`multi_mapper.cpp:161-165`）、帯は「その平面から `slice_height_above_plane_m` 上を下端、厚さ `slice_height_thickness_m`」になる（`esdf_integrator.cu:380-388`、`nvblox/include/nvblox/integrators/internal/cuda/esdf_integrator_slicing.cuh:37-57`）。
+  平面は 1 枚なので坂や段差には合わない。地面の候補の点を選ぶ高さ（`ground_points_candidates_min/max_z_m`、−0.1〜0.15 m）がどの座標系での値かは確かめていない。
+- 3D モード（`esdf_mode: 3d`）では帯を使わず全ボクセルで ESDF を作る（`multi_mapper.cpp:219-220`）。地面も他の面と同じく表面として扱う（地面を除く処理はソースに見当たらない）。
+
+#### 30.2 ボクセル系で具体的に何を出すか
+
+- `mapping_type: static_tsdf` で作られるボクセル系の配信（`nvblox_ros/src/lib/layer_publishing.cpp:586-636`）：
+  - `~/tsdf_layer`（`nvblox_msgs/VoxelBlockLayer`、RViz のプラグイン用）と `~/tsdf_layer_marker`（`Marker`）。
+    **出すボクセルは $d \le 0$ かつ 重み $>$ `layer_visualization_min_tsdf_weight`（0.1）のもの**（`:177-180`）、つまり**面のすぐ裏側（物体の内側）のボクセル**。面の手前の自由空間は出ない。
+    色は重み $w$ で $\mathrm{clamp}(w/5, 0, 1)$ を色に変えたもの（`:108-114`）。
+  - `~/color_layer`・`~/color_layer_marker`：形は TSDF と同じ選び方で、色だけ色の層から取る（`:741-767`）。今は `use_color: false` なので色は積み上げられていない（何色で出るかは確かめていない）。
+  - `~/mesh`（`nvblox_msgs/Mesh`）。
+  - **占有（occupancy）の層は static_tsdf では出ない**。`~/dynamic_occupancy_layer`・`~/freespace_layer` は dynamic / people のモードだけ（`:615-635`）。
+    （前に「TSDF・占有・色の層の可視化」と説明したのは、占有の部分が今の設定には当てはまらない。）
+- 送り方：購読者がいる層だけを直列化し（`:638-672`）、**変わったブロックだけ**を帯域の上限（`layer_streamer_bandwidth_limit_mbps`、30 Mbps）の中で送る。消えたブロックは削除のメッセージで送る（`:425-428`）。
+  だから途中から購読すると前の分は届かない（項目 7 と同じ）。
+- ESDF の出力（2D モード。`nvblox_ros/src/lib/nvblox_node.cpp:781-878`）。ESDF の計算自体は購読者が無くても `update_esdf_rate_hz` で回るが、下の 3 つは購読者がいるときだけ作る（`:818-821`）：
+  - `~/static_esdf_pointcloud`（`PointCloud2`）：断面の 1 マス = 1 点、$z$ は `esdf_slice_height`（1.0 m）、**intensity が距離 [m]**（内部は負）。未知のマスは点を出さない
+    （`nvblox_ros/src/lib/conversions/esdf_slice_conversions.cu:54-67`）。
+  - `~/static_map_slice`（`nvblox_msgs/DistanceMapSlice`）：**距離 [m] の 2D 配列**（`resolution`・`width`・`height`・`origin`・`unknown_value`・`data`）。未知は `distance_map_unknown_value_optimistic`（1000.0）。nav2 のコストマップ用。
+    `output_pessimistic_distance_map: true` なので、未知を別の値にした `~/pessimistic_static_map_slice` も出る（`nvblox_node.cpp:799-805`）。
+  - `~/static_occupancy_grid`（`nav_msgs/OccupancyGrid`）：距離 $< 0.01$ m を 100（占有）、未知を −1、それ以外を 0（`nvblox/src/integrators/esdf_slicer.cu:99-108`）。
+    つまり**表面と内部だけが占有で、0〜100 の中間の値は無い**。
+  - 今の RViz の設定（`config/rviz/nvblox.rviz`）は `tsdf_layer` と `mesh` だけを購読していて、ESDF の 3 つは出ていない。
+
+#### 30.3 `save_map` / `load_map`（「マップ全体のシリアライズ保存と読み込み」）の中身
+
+- `~/save_map`（`nvblox_msgs/srv/FilePath`）：パスに `.nvblx` が無ければ付け（`nvblox_node.cpp:1654-1657`）、**静的な地図（static_mapper）の層をまとめて 1 つのファイルに書く**（`:1659`、`nvblox/src/mapper/mapper.cpp:446-448`）。
+  - ファイルは **SQLite のデータベース**（`nvblox/src/map_saving/serializer.cpp:29-32`）。層ごとに 2 つの表を作る（`:186-201`）：
+    `<層>_metadata`（ボクセルの大きさなどの設定）と `<層>_data`（ブロックの番号 `index_x, index_y, index_z` と、そのブロックのボクセルをそのままバイト列にした `data`）。
+  - 書ける層は TSDF・ESDF・色・占有・特徴・自由空間（`nvblox/include/nvblox/map_saving/internal/impl/common_types_impl.h:74-86`）のうち、地図が持っているもの。**メッシュは保存しない**（`mapper.cpp:483` のコメント「mesh layers can't be serialized yet」）。
+  - 「シリアライズ」は、GPU のメモリにあるボクセルのブロック（構造体の配列）をバイト列にしてファイルに書くこと。**TSDF の距離と重みをそのまま残す**ので、後で続きから積み上げられる。
+- `~/load_map`：`.nvblx` を読み、**今の地図を丸ごと置き換える**（足し合わせない）（`mapper.cpp:454-479`）。
+  - TSDF の層が無いファイルは失敗。ボクセルの大きさはファイルの値に変わる（`:464-476`）。
+  - 更新の記録を作り直す（`:481`）ので、次の ESDF・メッシュの更新は全ブロックをやり直す（`nvblox/src/map/blocks_to_update_tracker.cpp:97-105`）。メッシュはその場で TSDF から作り直す（`mapper.cpp:483-494`）。
+  - 座標を変える処理は無いので、**保存したときと同じ `global_frame`（map）の座標で使う前提**（推論）。読み込んだ後に来た点群は、その地図に続けて積み上がる（推論）。
+  - 対象は static_mapper だけ（dynamic_mapper は保存・読み込みしない）。
+- 似たもの：
+  - `~/save_ply`：見るための PLY。`.ply` を付ければメッシュだけ、付けなければフォルダに TSDF・ESDF のボクセル（点）とメッシュを書く（`nvblox_node.cpp:1600-1620`）。**PLY は `load_map` で読めない**。
+  - `after_shutdown_map_save_path`：終了時に **2D の ESDF の断面を占有格子の PNG と YAML**（nav2 の map_server の形）で書く（`nvblox_node.cpp:135-173`）。3D の地図は残らない。今は空で使っていない。
+
+#### 30.4 地面の推定（`experimental_use_ground_plane_estimation`）の手法（ユーザーの質問）
+
+- 設定：`multi_mapper` の `experimental_use_ground_plane_estimation: true` で有効になる（既定 false。名前のとおり実験的な機能）。
+  ROS のパラメータとして読むのは、この有効・無効と `ground_points_candidates_min/max_z_m`・`ransac_distance_threshold_m`・`num_ransac_iterations` の 5 つ（`nvblox_ros/src/lib/mapper_initialization.cpp:155-172`）。
+  使われるのは `esdf_mode: 2d` のときだけ（`nvblox/src/mapper/multi_mapper.cpp:159-173, 222-223`）。
+- 手法：**TSDF のゼロ交差（面）の点から、RANSAC（評価は MSAC）で平面を 1 枚当てはめる**（`nvblox/src/experimental/ground_plane/ground_plane_estimator.cpp:27-56`）。
+  1. **上から見た面の点を取り出す**：TSDF の全ブロックで、縦に隣り合う 2 つのボクセル（どちらも重み $\ge 0.1$）が「上が $d>0$、下が $d\le0$」のとき、その間に面があるとみなし、線形補間で高さを求める
+     （`tsdf_zero_crossings_extractor.cu:56-75`、重みの下限は `tsdf_zero_crossings_extractor.h:89`）。下のボクセルの位置を $z_b$、TSDF を $d_a$（上）・$d_b$（下）、ボクセルの大きさを $v$ とすると
+
+     $$z = z_b + \frac{-d_b\, v}{d_a - d_b}$$
+
+     「上が外・下が内」だけを取るので、上を向いた面（地面・机の上面など）の点だけが集まる。
+  2. **高さで候補を絞る**：点の $z$ が `ground_points_candidates_min_z_m`〜`max_z_m`（既定 −0.1〜0.15 m）のものだけを残す（`ground_plane_estimator.cpp:39-41, 109-125`）。点は地図の座標（layer＝`global_frame`）なので、**この範囲は map の $z$**。
+  3. **平面を当てはめる**（GPU、`ransac_plane_fitter.cu:38-143`）：`num_ransac_iterations`（既定 1000）回、ランダムに 3 点を選んで平面を作り、全候補点で次のコスト（MSAC、Torr 2000）を計算する。閾値 $t$ は `ransac_distance_threshold_m`（既定 0.2 m）、$e_i$ は点と平面の距離。
+
+     $$C = \sum_i \min(e_i^2,\ t^2)$$
+
+     コストが最小の平面をそのまま使う（`:130-143`）。最小二乗での当てはめ直しは無い。`ransac_type`（RANSAC と MSAC の切り替え）は CPU 版（`ransac_plane_fitter_cpu.cpp:62-65`）にだけあり、ここで使う GPU 版は MSAC だけ。
+  4. **ESDF の帯に使う**：帯の下端を「平面から `slice_height_above_plane_m` 上」、厚さを `slice_height_thickness_m` にする（30.1）。平面がほぼ垂直（法線の $z$ 成分 $<10^{-4}$）なら $z=0$ の平面に置き換える（`esdf_integrator.cu:227-235`）。
+- 性質（ソースからの推論）：ESDF を更新するたび（5 Hz）に TSDF の全ブロックから推定し直す。平面は地図全体で 1 枚なので、坂や段差のある屋外（YC の bag）には合わない。
+  候補の高さの範囲が map の $z$ なので、Gazebo（床 $z \approx 12.3$ m）では既定の範囲に点が無く、推定は失敗する（失敗すると平面なしの $z$ 一定の帯に戻る：`multi_mapper.cpp:160-168`）。
+
+## 2026-12-15（同じブランチから取り込み）
+
+### 31. 2D の ESDF の計算の順序（ユーザーの質問、理論のみ）
+
+- 結論：**3D の TSDF を先に 2D に潰し、その 2D の面の上だけで ESDF を計算する**。3D の ESDF を作ってから切り出すのではない。
+  ソースは項目 30 と同じ（isaac_ros_nvblox `v4.6-0`、nvblox_core `24eee49`）。実験はしていない。
+- 流れ（`esdf_mode: 2d`。`nvblox/src/mapper/multi_mapper.cpp:222-223` → `nvblox/src/mapper/mapper.cpp` の `updateEsdfSlice` → `integrateSlice`）：
+  1. **潰す（3D → 2D）**：`integrateSliceTemplate` は先に `markSitesInSlice` を呼ぶ（`nvblox/src/integrators/esdf_integrator.cu:325-327`）。
+     更新されたブロックの $z$ 番号を出力の高さ（`esdf_slice_height`）のものに置き換えて 1 列に 1 つにし、ESDF のブロックはその高さにだけ確保する（`:1052-1089`）。
+     各 $(x,y)$ の列で帯 $[z_{min}, z_{max}]$ の観測済みの TSDF の最小値をとる（`:955-967`、30.1 の式）。
+
+     $$d_{\min}(x,y) = \min_{z_{min} \le z \le z_{max}} d(x,y,z)$$
+
+     この $d_{\min}$ から「内部・表面（site）・観測済み」を決め、**出力の高さの 1 層のボクセルにだけ**書く（`:977-993`）。
+  2. **2D の ESDF を計算する**：次に `computeEsdf`（`:328-340`、本体 `:1558-1590`）。3D と同じ関数で、
+     ブロックの中で $x \to y \to z$ の順に前後 2 方向へ掃引し（`:1483-1520`、`:621-679`）、隣のブロックへ伝える（`:1416-1470`）ことを、更新が無くなるまで繰り返す。
+     各ボクセルは一番近い site への向き $\mathbf{p}$（ボクセル単位の整数ベクトル）とその長さの 2 乗を持ち、距離は
+
+     $$D = v \sqrt{\lVert \mathbf{p} \rVert^2}$$
+
+     （$v$ はボクセルの大きさ。`nvblox/src/integrators/esdf_slicer.cu:64`）。上限は `esdf_integrator_max_distance_m`（2.0 m）。
+- 同じ関数なのに 2D になる理由：
+  - ESDF のボクセルは最初は未観測（`observed = false`、`nvblox/include/nvblox/map/voxels.h:57-61`）。1. で観測済みになるのは出力の高さの 1 層だけ。
+  - $z$ 方向の掃引は未観測のボクセルを飛ばし（`esdf_integrator.cu:647-649`）、隣への伝搬も未観測には書かない（`:695-699`）。
+    上下のブロックは確保されていないので、ブロックをまたぐ伝搬も起きない（`:1245-1246`）。
+  - だから site も伝搬も 1 層の中だけになり、$\mathbf{p}$ の $z$ 成分は 0 のまま、$D = v\sqrt{p_x^2 + p_y^2}$ という **$(x,y)$ 面の中の距離**になる（推論）。
+- 3D の ESDF（`esdf_mode: 3d`）は別の経路で、全ブロックの TSDF から 3D の site を作り、同じ `computeEsdf` で 3D に伝える（`mapper.cpp` の `updateEsdf`、`multi_mapper.cpp:219-220`）。
+  2D と 3D は同時には作れない（`mapper.cpp:218-219, 244-245` の CHECK）。ROS の断面の出力（`~/static_map_slice` など）は 2D のときだけ（`nvblox_ros/src/lib/nvblox_node.cpp:781`）。
+- 注意：
+  - 帯の中のどの高さに物体があっても、出力の高さ（1.0 m）の面での障害物として扱われる。高さの情報は潰した時点で消える。
+  - 掃引と隣への伝搬は「近い site の向き」を受け渡すやり方で、厳密なユークリッド距離変換と常に一致するかは確かめていない。
+
+### 32. 2D の ESDF は連続か・指定した位置の ESDF を出せるか（ユーザーの質問、理論のみ）
+
+ソースは項目 30 と同じ。実験はしていない。
+
+#### 32.1 ESDF が連続になる保証はあるか
+
+- 結論：**連続になる保証は無い**。ESDF は格子の上の離散的な値で、さらに次の理由で値が飛ぶ。
+  1. **値はボクセルごと**：各ボクセルは一番近い site への整数のベクトル $\mathbf{p}$ だけを持ち（`nvblox/include/nvblox/map/voxels.h:63-66`）、距離は
+
+     $$D = \pm\, v \sqrt{p_x^2 + p_y^2}, \quad p_x, p_y \in \mathbb{Z}$$
+
+     （`nvblox/src/integrators/esdf_slicer.cu:62-67`）。取りうる値も $v\sqrt{n}$（$n$ は 2 つの平方の和）にとびとびになる。ボクセルの間の値は定義されていない。
+  2. **上限で平らになる**：`esdf_integrator_max_distance_m`（2.0 m）より遠い所は伝搬しない（`esdf_integrator.cu:1567-1570`、`:695-699`）。上限の外は一定の値になる。
+  3. **未知の所は特別な値**：断面の未知は 1000.0（悲観的な方は別の値）で、観測済みとの境で値が飛ぶ（`nvblox_ros/src/lib/conversions/esdf_slice_conversions.cu:54-58`）。
+  4. **伝搬は近似のやり方**：ブロックの中を軸ごとに掃引し、隣のブロックへ「近い site の向き」を渡す（`esdf_integrator.cu:621-679, 1416-1470`）。
+     正確なユークリッド距離の変換なら隣り合うボクセルで $|D(a) - D(b)| \le \lVert a - b \rVert$（1-リプシッツ）が成り立つ。しかし、このやり方でいつも正確な最近の site が求まるという保証は、ソースにもコメントにも見当たらない。
+  5. **高さ方向はもともと無い**：帯の中を最小値で潰すので（項目 31）、高さについての連続性は考えていない。
+- 連続な値が要るときは、使う側で補間する。nvblox のライブラリには ESDF の 3 線形補間（8 つのボクセルの値から、`nvblox/src/interpolation/interpolation_3d.cpp:39-53, 73-96`）がある。
+  しかし nvblox_ros からは使われていない。また 8 つのボクセルがすべて観測済みでないと失敗する（`nvblox/include/nvblox/interpolation/internal/impl/interpolation_3d_impl.h:105-117`）。
+  2D の ESDF は観測済みのボクセルが 1 層しか無いので、この 3D の補間はいつも失敗するはず（推論）。補間しても値は連続（$C^0$）になるだけで、勾配はボクセルの境で飛ぶ。
+
+#### 32.2 指定した位置の ESDF を出せるか
+
+「計算する層の高さを指定できるか」と「任意の点で値を問い合わせられるか」の 2 つの読み方で答える。
+
+- **層の高さ**：指定できる。`esdf_slice_height`（既定 1.0 m）が、2D の ESDF を書く高さと、出力の点群の $z$ を決める（`esdf_integrator.cu:1052-1058`、`nvblox_ros/src/lib/conversions/esdf_slice_conversions.cu:64`）。
+  障害物として使う高さの範囲は別のパラメータで、`esdf_slice_min_height`〜`max_height` で決まる（30.1）。
+  - 層は 1 枚だけで、複数の高さは作れない。
+  - パラメータは起動時に読む（`nvblox_ros/src/lib/mapper_initialization.cpp:279`）。実行中に変える仕組み（パラメータの変更のコールバック）は nvblox_ros の中に見当たらない。
+- **任意の点での問い合わせ**：
+  - ROS のサービス `~/get_esdf_and_gradient`（`nvblox_msgs/srv/EsdfAndGradients`）がある。これは**指定した直方体（AABB）の中の ESDF を、ボクセルの格子の符号付き距離 [m] の 3D 配列で返す**もので（`nvblox_ros/src/lib/conversions/esdf_and_gradients_conversions.cu:31-47, 53-123`）、点を指定する形ではない。
+    名前に gradient とあるが、返すのは距離だけで、勾配はこの変換の中では計算していない。`frame_id` が `global_frame` と違うと失敗する（`nvblox_node.cpp:1798-1806`）。
+  - **このサービスは 3D モード専用**で、`esdf_mode: 2d` で呼ぶと FATAL のログを出して**ノードが終了する**（`exit(1)`、`nvblox_node.cpp:1782-1789`）。今の設定（2d）では使えない。
+  - 2D モードで値を知るには、`~/static_map_slice`（距離 [m] の 2D 配列、`origin` と `resolution` 付き）を受け取り、使う側で点の位置からマスを引くしかない。マスの番号は
+
+    $$i = \left\lfloor \frac{x - x_0}{r} \right\rfloor, \quad j = \left\lfloor \frac{y - y_0}{r} \right\rfloor$$
+
+    （$x_0, y_0$ は `origin`、$r$ は `resolution`）。メッセージの並び（行と列のどちらが $x$ か）は確かめていない。
+
+### 33. 観測済みの内側でもリプシッツ性は崩れるか（ユーザーの質問、理論のみ）
+
+- 結論：**崩れることがある**。未知との境や 2.0 m の上限とは別に、次の 2 つの仕組みで崩れる（どちらもソースを追った推論。動かしてはいない）。
+  1. 掃引で site を取りこぼし、距離を**大きめに**出す（A）。
+  2. 2D に潰したとき「内部だが表面（site）でない」列ができ、そこで**符号が飛ぶ**（B）。
+- 記号：$D_e$ は正確な距離（一番近い site までのユークリッド距離）、$D_c$ は nvblox の値、単位はボクセル。正確な距離では隣り合うセルで $|D_e(a)-D_e(b)| \le 1$ が成り立つ。
+
+#### 33.1 (A) 掃引での取りこぼし
+
+- 仕組み：`sweepSingleBand`（`nvblox/src/integrators/esdf_integrator.cu:621-679`）は 1 本の線を前後に進みながら **site を 1 つだけ**（`last_site`）持ち運ぶ。
+  各セルでは「持ち運んできた site」と「そのセルが前から持つ site」を比べて近い方を残し（`:663-675`）、負けた方は捨てる。
+  ブロック（$8\times8\times8$、`nvblox/include/nvblox/map/blox.h:36`）の中は $x \to y \to z$ を 1 回ずつ掃引するだけ（`:1510-1520`）。このため「今は負けたが、先へ進むと近くなる site」が失われる。
+- 例（1 つのブロックの中、座標はブロック内の番号 $(x, y)$。site は $S_1=(0,0)$ と $S_2=(4,3)$ だけ）：
+  - $x$ の掃引の後：行 3 の $(0,3)$ は同じ行の $S_2$ から $4^2=16$、$(1,3)$ は $3^2=9$。それ以外の行には site が無い。
+  - 列 $x=0$ の $y$ の掃引：$y=0$ で $S_1$ を持ち、$y=3$ で $S_1$ の $3^2=9$ と自分の $S_2$ の $16$ を比べて $S_1$ を残す。この時点で $S_2$ は失われる。以後 $y=7$ まで $S_1$ を運ぶ。
+
+    $$D_c(0,7) = 7, \qquad D_e(0,7) = \sqrt{4^2 + 4^2} \approx 5.66$$
+
+  - 列 $x=1$ では $y=3$ で自分の $S_2$（9）が $S_1$（$1+9=10$）に勝つので、$S_2$ を運ぶ。$D_c(1,7) = \sqrt{3^2+4^2} = 5 = D_e(1,7)$。
+  - 隣り合う $(0,7)$ と $(1,7)$ の差：$|D_c(0,7) - D_c(1,7)| = 2 > 1$。**リプシッツ性が崩れる**（正確な値では $0.66$）。
+- 一般の形：列の上で site $S_1$ を真下 $k_0$ に持ち、同じ列から横に $d_x$、上に $k$ の所の site $S_2$ がある場合（上の例を一般にしたもの）。
+  - $S_2$ の行で $S_1$ が残る条件は $k^2 < d_x^2$（`:668` は「厳密に大きいときだけ置き換える」）。
+  - 高さ $y$ で $S_2$ の方が近くなる条件は $y^2 > d_x^2 + (y-k)^2$、つまり $y > \dfrac{d_x^2 + k^2}{2k}$。
+  - そのときの誤差は
+
+    $$e = D_c - D_e = y - \sqrt{d_x^2 + (y-k)^2}$$
+
+    $y \to \infty$ で $e \to k$ に近づく。1 ブロックの中（座標 0〜7）でこの形の誤差の最大は、上の例の $e \approx 1.34$ ボクセル（$v=0.05$ m で約 0.067 m）。
+- 誤差の性質：
+  - $D_c$ はいつも実在する site までの距離なので（向き $\mathbf{p}$ は site から渡されたもの）、$D_c \ge D_e$（**大きめにしかずれない**）。
+  - したがって隣り合うセルでは
+
+    $$|D_c(a) - D_c(b)| \le 1 + \max\bigl(e(a),\, e(b)\bigr)$$
+
+    リプシッツ性の崩れの大きさは、その点の誤差 $e$ を超えない。
+- 後で直ることもある：`computeEsdf` は、隣のブロックへ値を渡し、値が変わったブロックを掃引し直すことを、変化が無くなるまで繰り返す（`:1574-1588`、変わったブロックの記録は `:1262-1274`）。
+  - 上の例で真上のブロックがあれば、そのブロックの $x$ の掃引で $(0,8)$ が $S_2$（$4^2+5^2=41$）を得る。その値が $(0,7)$ に返り（$4^2+4^2=32$ で $49$ より小さい、`:695-711`）、このブロックが掃引し直されて誤差は消える（手で追った例の推論）。
+  - 誤差が残るのは、隣のブロックが無い所（ESDF のブロックは TSDF のブロックがある列にだけ作る、`:1052-1089`）や、隣から改善が返ってこない場合。どの形が最終的に残るかの一般の上限は、導けていない。
+
+#### 33.2 (B) 内部だが site でない列での符号の飛び
+
+- 仕組み：2D では列の最小値 $d_{\min}$ で判定する。
+  - 内部：$d_{\min} \le 0$（`esdf_integrator.cu:445-446`）。
+  - site：内部かつ $|d_{\min}| \le$ `esdf_integrator_max_site_distance_vox`$\times v$（今は $1 \times 0.05$ m、`:450-453`）。
+  - 距離の伝搬は内部・外部を区別せず（`:645-675`）、内部の値は最後に負にする（`nvblox/src/integrators/esdf_slicer.cu:65-66`）。
+- 条件：隣り合う列 $a, b$ で
+
+  $$d_{\min}(a) > 0, \qquad d_{\min}(b) < -v$$
+
+  （$b$ は内部だが site でない）。間に site が無いと、$a$ と $b$ の一番近い site はほぼ同じ所になり、$|D| \approx R$（その site までの距離）で
+
+  $$D_c(a) \approx +R, \quad D_c(b) \approx -R, \quad |D_c(a) - D_c(b)| \approx 2R$$
+
+  $R$ は最大で上限の 2.0 m なので、**隣り合うセルで最大約 4 m 飛ぶ**。近くに site が無ければ、$b$ は上限のまま $-2.0$ m になる（初期値は上限、`:190-194`）。
+- 起きやすい所（推論）：帯（0〜1 m）の中に地面などの面があると、その列は面の下の観測済みのボクセル（TSDF は打ち切り $-0.2$ m まで）を含むので、$d_{\min}$ は $-v$ より小さくなり「内部だが site でない」になる。
+  - 地面がなだらかなら、高さが帯の下端をまたぐ所に $d_{\min} \in [-v, 0]$ の列（site）ができて符号は滑らかにつながる。
+  - 段差のように 1 セルで $d_{\min}$ が $+$ から $-v$ 未満へ跳ぶ所では、site が無く符号が飛ぶ。
+  - `add_negative_truncation_band_sites`（今は false、`unobserved_esdf_policy: kFree` が必要、`:313-317`）は、打ち切りの端の近くのボクセルも site にする設定で、この種の取りこぼしを減らすためのものと思われる（効果は確かめていない）。
+
+### 34. 勾配を使う制御器（MPC など）で ESDF を使うには（ユーザーの質問、理論のみ）
+
+- 前提（項目 32・33）：nvblox の 2D の ESDF は格子の上の値で、次の問題がある。
+  - ボクセルの間の値が無い（勾配はそのままでは取れない）。
+  - 掃引の取りこぼしで、距離が最大約 1.3 ボクセル大きめに出ることがある（33.1）。
+  - 内部だが site でない列の所で符号が飛ぶ（33.2）。
+  - 2.0 m の上限と、未知の値（楽観 1000.0／悲観 −1000.0、`nvblox_ros/include/nvblox_ros/node_params.hpp:105, 109`）。
+  - 正確な距離でも、2 つの障害物から等距離の所（ボロノイ境界）では勾配が飛ぶ（距離の場そのものの性質）。
+- 2D の距離の配列の並び（32.2 で未確認としたもの）：`~/static_map_slice` の `data` は行優先で、列の番号 $i$ が $x$、行の番号 $j$ が $y$。$k = j \cdot \text{width} + i$ のセルの中心は
+
+  $$(x, y) = \bigl(x_0 + (i + \tfrac12) r,\ y_0 + (j + \tfrac12) r\bigr)$$
+
+  （`nvblox/src/integrators/esdf_slicer.cu:30-41, 185-188`、`nvblox/include/nvblox/sensors/image.h:41`、`nvblox_ros/src/lib/conversions/esdf_slice_conversions.cu:87-105`）。
+
+#### 34.1 方法の比較
+
+| 方法 | 33.1 の取りこぼし | 33.2 の符号の飛び | 勾配の滑らかさ | 手間・負荷 |
+|---|---|---|---|---|
+| ① `static_map_slice` をそのまま双線形補間 | 残る | 残る | $C^0$（セルの境で勾配が飛ぶ） | 小 |
+| ② ① をガウスなどで平滑化してから補間 | 小さくなるが残る | 鈍るが残る（最大 4 m の段差は消えない） | 平滑化の幅しだい | 小 |
+| ③ 3D モード＋`~/get_esdf_and_gradient` | 残る（同じ `computeEsdf`） | 3D では帯で潰さないので起きにくい（推論） | 自分で補間が要る（勾配は返らない、32.2） | 大（3D の格子を毎回送る） |
+| ④ **占有だけを nvblox から取り、自分で正確な符号付き EDT を計算し、滑らかに補間** | **消える** | **消える** | 補間しだいで $C^1$/$C^2$ | 中（2D なら軽い） |
+
+- ③ の注意：2D と 3D は同時に使えない（`nvblox/src/mapper/mapper.cpp:218-219, 244-245`）。2D の出力（`static_map_slice` など）が出なくなる（`nvblox_ros/src/lib/nvblox_node.cpp:781`）。
+  サービスは毎回、直方体の中の 3D の配列を返す（`esdf_and_gradients_conversions.cu:53-123`）。
+
+#### 34.2 勧める方法：④（自分で EDT を計算し直す）
+
+- 理由：33.1・33.2 の問題は**距離の大きさ**の誤りで、**内部か外部か（符号）は正しい**。
+  符号は列の $d_{\min} \le 0$ だけで決まり、掃引とは関係しない（`esdf_integrator.cu:445-446`、`esdf_slicer.cu:65-66`）。
+  そこで nvblox からは「障害物か・空きか・未知か」だけを取り、距離は自分で正確に計算し直せば両方の問題が消える。
+- 手順：
+  1. **占有を取る**：`~/static_map_slice` の各セルの $D$ について（$u$ は `unknown_value`）
+     - $|D - u| < 0.01$ なら未知（`esdf_slice_conversions.cu:56` と同じ判定）。
+     - $D \le 0$ なら障害物（site と内部）。
+     - それ以外は空き。
+
+     （`~/static_occupancy_grid` は距離 $< 0.01$ m を 100 にするので、ほぼ同じものが取れる。`esdf_slicer.cu:99-108`）
+  2. **未知の扱いを決める**：MPC で安全側にするなら未知を障害物とみなす（悲観）。
+     見えていない所へ進ませたくないならこれがよい。走れる範囲が狭くなりすぎる場合は、ロボットの近くだけ未知を空きとみなすなどの折衷にする。
+  3. **符号付きの正確な EDT**：障害物の集合を $O$、空きの集合を $F$ とし、それぞれへの正確な距離変換を $\mathrm{EDT}_O$、$\mathrm{EDT}_F$ とする。
+
+     $$\phi(\mathbf{x}) = \mathrm{EDT}_O(\mathbf{x}) - \mathrm{EDT}_F(\mathbf{x})$$
+
+     空きでは正、障害物では負になり、境の両側で $\pm\tfrac12$ セル程度の値になる（境に半セルずれがあることに注意）。
+     正確な EDT は分離可能な $O(N)$ の方法（Felzenszwalb–Huttenlocher など）で求まり、$1$-リプシッツ（$|\phi(a) - \phi(b)| \le \lVert a - b\rVert$）が保証される。
+     2D で 1 辺 $n$ セルなら計算量は $O(n^2)$ で、5 Hz（`update_esdf_rate_hz`）の更新なら負荷は小さい（見積もり）。
+  4. **滑らかに補間する**：MPC は $\nabla \phi$ を使うので、双線形（$C^0$、勾配がセルの境で飛ぶ）ではなく、**双 3 次（$C^1$）や 3 次 B スプライン（$C^2$）**で補間し、勾配は補間式を微分して解析的に求める。
+     ボロノイ境界での勾配の飛びは距離の場そのものの性質なので、補間では消えない。必要なら弱い平滑化（幅は 1〜2 セル）を加える。平滑化すると障害物の近くの距離が少し変わるので、余裕（マージン）を少し大きめにとる。
+  5. **コストの形**：上限や遠方の値に勾配を求めないよう、安全距離 $d_s$（$d_s <$ 2.0 m、ロボットの半径＋余裕）の内側だけ効く罰則にする。
+
+     $$J_{\text{obs}} = \sum_t w \,\max\bigl(0,\ d_s - \phi(\mathbf{x}_t)\bigr)^2$$
+
+     これは $\phi$ が $C^1$ なら $C^1$ になる。制約 $\phi(\mathbf{x}_t) \ge d_s$ として使う場合も同じ $\phi$ を使える。
+     $\phi$ を自分で計算するので 2.0 m の上限は関係なくなるが、地図の範囲（`origin`〜`origin` $+$ 大きさ）の外は未知として扱う。
+- 帯（`esdf_slice_min/max_height`）は ④ でも nvblox の設定のまま効く。30.1 のとおり map の $z$ で決まるので、地面が障害物にならないよう先に合わせる必要がある（Gazebo では床が $z \approx 12.3$ m）。
+- ①〜③ を使うのは、試しに動かすだけのときや、MPC が勾配の飛びに強い（サンプリング型の MPPI など、勾配を使わない）ときに限るのがよい。
