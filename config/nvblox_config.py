@@ -46,9 +46,11 @@ VIEWS = ('robot', 'map')              # rviz_view の値
 DEFAULT_VIEW = 'robot'
 DEFAULT_ROBOT_FRAME = 'base_link'     # map_clearing_frame_id の nvblox の既定
 DEFAULT_GLOBAL_FRAME = 'odom'         # global_frame の nvblox の既定
+DEFAULT_VOXEL_SIZE = 0.05             # voxel_size の nvblox の既定 [m]
 NO_TSDF_LAYER = ('static_occupancy',)  # tsdf_layer を配信しない mapping_type（dev_log.md の 23）
 MESH_DISPLAY = 'NvbloxMesh'           # rviz/nvblox.rviz の表示の名前
 TSDF_DISPLAY = 'NvbloxTsdfVoxels'
+ESDF_DISPLAY = 'NvbloxEsdfSlice'
 FIXED_FRAME = '<Fixed Frame>'         # RViz の Target Frame を Fixed Frame（map）にする値
 TRUE_WORDS = ('true', '1', 'yes')
 FALSE_WORDS = ('false', '0', 'no')
@@ -190,7 +192,7 @@ class Config:
         return '\n'.join(lines)
 
     def rviz_doc(self):
-        """RViz の設定を作る（rviz/nvblox.rviz を元に Fixed Frame・視点・メッシュと TSDF の表示を変える）。出力：yaml の中身。"""
+        """RViz の設定を作る（rviz/nvblox.rviz を元に Fixed Frame・視点・メッシュと TSDF の表示・ESDF の断面の正方形の大きさを変える）。出力：yaml の中身。"""
         doc = load_yaml(RVIZ_TEMPLATE)
         manager = doc['Visualization Manager']
         params = self.merged()
@@ -201,6 +203,9 @@ class Config:
                 display['Enabled'] = display['Value'] = self.mesh
             elif display.get('Name') == TSDF_DISPLAY:
                 display['Enabled'] = display['Value'] = show_tsdf
+            elif display.get('Name') == ESDF_DISPLAY:
+                # Tiles の一辺をボクセルに合わせる（小さいと隙間が出る）
+                display['Size (m)'] = params.get('voxel_size', DEFAULT_VOXEL_SIZE)
         view = manager['Views']['Current']
         if self.view == 'robot':
             view['Target Frame'] = params.get('map_clearing_frame_id', DEFAULT_ROBOT_FRAME)

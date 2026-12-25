@@ -798,3 +798,28 @@ RViz の画面全体（走行後 5 s）と、約 2 分後（メッシュが消�
      $\phi$ を自分で計算するので 2.0 m の上限は関係なくなるが、地図の範囲（`origin`〜`origin` $+$ 大きさ）の外は未知として扱う。
 - 帯（`esdf_slice_min/max_height`）は ④ でも nvblox の設定のまま効く。30.1 のとおり map の $z$ で決まるので、地面が障害物にならないよう先に合わせる必要がある（Gazebo では床が $z \approx 12.3$ m）。
 - ①〜③ を使うのは、試しに動かすだけのときや、MPC が勾配の飛びに強い（サンプリング型の MPPI など、勾配を使わない）ときに限るのがよい。
+
+## 2026-12-14（ブランチ `claude/project-thread-t8scgo` から取り込み）
+
+### 35. RViz の ESDF の断面を Tiles で表示する・表示の z の範囲（ユーザー指示・質問）
+
+- 4 つの RViz の設定（`config/rviz/*.rviz`）の `NvbloxEsdfSlice`（`/nvblox_node/static_esdf_pointcloud`）を `Style: Flat Squares` → `Tiles` にした。
+  一辺 `Size (m)` はボクセルに合わせ、`bldg10_bag.rviz` は 0.1 m、`bldg10_bag_tsdf_vox005.rviz`・`bldg10_bag_occ_vox005.rviz` は 0.05 m、`nvblox.rviz`（gazebo・yc_bag・yc_bag_vox01 が使う）は 0.05 m（yc_bag_vox01 は 0.1 m なので隙間が出る）。
+  - Tiles は rviz2 の `point_cloud_common.cpp:114` の選択肢（`RM_TILES`）。描き方は `billboard_tile.vert` で、点を一辺 Size (m) の正方形として固定の向き（法線 $-z$・上 $+y$、`point_cloud.cpp` の `common_direction_`・`common_up_vector_`）に描く。つまり点群のフレーム（map）の x-y 平面に置かれ、カメラの向きで形が変わらない。Flat Squares はカメラの方を向く正方形。いずれも ros2/rviz jazzy ブランチで確認（コンテナは ros-jazzy-rviz2）。
+- **表示の z**：断面の点群の点はすべて z = `esdf_slice_height`（bldg10_bag 系は 12.44 m、gazebo・yc_bag 系は 1.0 m）の 1 枚の平面にある。
+  isaac_ros_nvblox（main 6ae3b67）の `esdf_slice_conversions.cu:64` で `point.z = slice_height`、その値は `nvblox_node.cpp:826-854` で `esdf_integrator().esdf_slice_height()`。
+- **その平面の値が使う z の範囲**：map の z が `esdf_slice_min_height`〜`esdf_slice_max_height`（bldg10_bag 系は 12.44〜13.24 m、床 + 0.2〜1.0 m。gazebo・yc_bag 系は 0〜1.0 m）の観測済みボクセルを 1 枚にまとめて計算した 2D の ESDF（項目 26、nvblox 5bd2d73 の `esdf_integrator.cu:347-375` の `ConstantZSliceDescription`）。
+  出力の層は `esdf_slice_height` を含む z のボクセルに書く（`esdf_integrator.cu:1056-1058`）。表示の高さ 12.44 m は帯の下端と同じ値にしてあるだけで、帯の中の 12.44 m の高さだけを切った断面ではない。
+- 取り込みのとき（2026-12-25）に変えたこと：4 つの RViz の設定は `config/rviz/nvblox.rviz` 1 つになっている（項目 27）ので、Tiles はこのファイルに入れた。
+  一辺 `Size (m)` は、`config/nvblox_config.py` が起動ごとの RViz の設定を作るときに `voxel_size` の値にする（`voxel_size:=0.1` でも隙間が出ない）。
+- 確認していないこと：配布の 4.6.0 のソースが上の行番号と同じか。RViz で実際に表示を見てはいない。
+
+### 36. RViz の ESDF が不連続に見える理由（ユーザー質問）
+
+- 記録した断面（`esdf_slice.csv`、最後に配信された点群、z = 12.44 m、ボクセル 0.05 m）で隣り合う画素を比べた。0541 は TSDF、0546 は占有（log-odds）。RViz の画面そのものは見ていない。
+- **穴（点が無い画素）**：0541 は点 67.8 万に対し、各行の最初と最後の点の間で点の無い画素が 11.8 万（0546 は 12.6 万）。連続する穴は 1.4 万か所で、長さの中央値 3 画素、1〜2 画素のものが 45 %。
+  観測されていない画素は点群に入れない（isaac_ros_nvblox `esdf_slice_conversions.cu:54-58`。`unobserved_esdf_policy: kIgnore` で ESDF も未観測のまま、項目 26）。表示の設定ではなく、データに点が無い。
+  旧設定（Flat Squares、0.1 m）は 0.05 m の格子より大きいので 1 画素の穴は隠れていた。Tiles 0.05 m では穴がそのまま見える。
+- **値の飛び（TSDF だけ）**：0541 で隣どうしの差が 0.075 m（1.5 ボクセル）を超える組が 2.8 %。2 m の値を除くと、その 99 % が符号の変わる組（例 0.40 m → −0.35 m）。
+  TSDF の 2D は z の帯で距離の最小をとり（`esdf_integrator.cu:139-147`）、$|d| \le$ 0.05 m のボクセルだけがサイト（同 128-130）。帯の中に $d < -0.05$ m があると「内側でサイトでない」画素になり、負の距離になる（`esdf_slicer.cu:64-67`）。その隣の外側の画素は離れたサイトから距離を受け取るので、境目で値が飛ぶ。占有（0546）は内側がすべてサイトなので、2 m を除くと飛びは 0.04 % 以下。
+- **2 m の打ち切り**：両方で、1.4〜1.9 m の隣に 2.0 m がある組がある（0546 では飛びの大部分）。2 m（`esdf_integrator_max_distance_m`）以上に伝わらなかった画素は上限の値のまま（`esdf_integrator.cu:189-194` の `clearVoxelDevice`）。
